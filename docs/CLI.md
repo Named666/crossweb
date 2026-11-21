@@ -24,14 +24,22 @@ Consolidate the CLI commands and add plugin scaffolding:
 - `dev` quickly builds and launches Vite in development mode for the current project.
 - `build` builds the current project in production mode, generate bundles, and prepares it for deployment.
 -  lete `nob android build` / `nob android build dev` default for Android release and `dev` for debug builds
+- `clean` cleans the build artifacts for the current project.
+- `config` a TUI for configuring the current project and its build settings.
+- `help` displays help information for the CLI and its commands.
+- `help <command>` displays help information for a specific command.
+- `v` / `version` displays the current version of the Crossweb CLI.
+- `android` to list all available Android commands and options.
 - `android init` scaffolds a new Android project from the bundled template
 - `android dev` to quickly build and launch the Android app in development mode
 - `android build` to build the Android app in production mode.
+- `android install` to install the app on an emulator or device in production mode.
 - `android run` to launch the app on an emulator or device in production mode.
-- `plugin` to list all discovered plugins, both local and from `node_modules`.
+- `plugin` to list all discovered plugins, both local and from `node_modules`. Also lists all available plugin commands and options.
 - `plugin init <name>` to scaffold a new plugin in the current project.
-- `plugin add <name>` to add a plugin from `node_modules` to the current project.
-- `plugin remove <name>` to remove a plugin from the current project.
+- `plugin add <name>` to add a plugin using npm install and copy it into the current project from `node_modules`.
+- `plugin remove <name>` to remove a plugin from the current project and `node_modules`.
+- `plugin update <name>` to update a plugin in the current project (runs npm install to get the latest version from `node_modules`).
 
 ## Application Commands
 
@@ -67,4 +75,32 @@ Build the current project in production mode, generating bundles and preparing i
 Options:
 - `-o, --output <directory>`: Specify a custom output directory for the build artifacts.
 - `-d, --debug`: Builds with the debug flag.
-- `
+- `-c, --clean`: Clean the output directory before building.
+- `-v, --verbose`: Enable verbose logging for debugging purposes.
+- `--no-minify`: Disable minification of the build output.
+- `--no-sourcemaps`: Disable generation of source maps for the build output.
+- `-h, --help`: Display help information for the `build` command.
+
+### `clean`
+Clean the build artifacts for the current project, removing any generated files and directories.
+
+### `config`
+Launch a text-based user interface (TUI) for configuring the current project and its build settings
+
+Options:
+- `-h, --help`: Display help information for the `config` command.
+
+The `config` command provides an interactive interface for developers to modify project settings, such as build flags, environment variables, and other configuration options. It allows for easy customization of the project without manually editing configuration files.
+
+They can define the name of the app, the window title, and other metadata. The TUI will also provide options to configure platform-specific settings for Windows and Android builds. Then it will use the Vite template to scaffold the frontend project and copy the necessary files into the project directory. The TUI will also allow developers to manage plugins, including adding, removing, and updating plugins for the project.
+
+After the configuration is complete, the TUI will save the settings to the appropriate configuration files, ensuring that the project is ready for development and deployment.
+
+### `help`
+Display help information for the CLI and its commands. When used without arguments, it lists all available commands and their descriptions. When used with a specific command, it provides detailed information about that command, including its options and usage examples.
+
+### `version` / `v`
+Display the current version of the Crossweb CLI. This command is useful for verifying the installed version and checking for updates.
+
+### `android`
+Lists all available Android commands and options. It serves as a parent command for Android-specific operations, providing a structured way to manage Android builds and deployments.
