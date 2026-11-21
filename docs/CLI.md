@@ -6,182 +6,65 @@ The Crossweb CLI is implemented as a single C-based entry point in `nob.c` and u
 
 ## Current Implementation Status
 
-### What the CLI currently does
+### What the CLI should do now
 
-- `nob init` to bootstrap the web frontend project
-- `nob config` as a deprecated compatibility command; build flags are now supplied by the CLI
-- `nob win dev` to start Vite and launch a Windows desktop build in development mode
-- `nob android init` / `nob android dev` / `nob android build [dev]` / `nob android run` / `nob android install`
+- `init <project-name>` to bootstrap the web frontend project
+- `config` as a deprecated compatibility command; build flags are now supplied by the CLI
+- `win dev` to start Vite and launch a Windows desktop build in development mode
+- `win build` and `nob win build dev` to build a Windows desktop app in production mode or development mode.
+- `android init` / `nob android dev` / `nob android build [dev]` / `nob android run` / `nob android install`
 - Template copying, asset packaging, and Android build file generation
 
 ### What to do next
 
-- `nob win build` / `nob win build dev` default for Windows release and `dev` for debug builds
-- `nob win run` quickly builds and launches the Windows app
-- `nob win run dev` quickly builds and launches the Windows app in development mode (rename `nob win dev` to `nob win run dev`)
--  Complete `nob android build` / `nob android build dev` default for Android release and `dev` for debug builds
-- `nob android run` to quickly build and launch the Android app
-- `nob android run dev` to quickly build and launch the Android app in development mode
-- `plugin new` scaffolding for plugin projects
-- `plugin android add` and `plugin ios add` for mobile support
-- plugin discovery from `node_modules`
-- stronger permission and capability integration into the build/runtime flow
-- plugin hot-reload support during development, including live updates for plugin code and assets
+Reconfigure the CLI to support a more consistent command structure and add plugin scaffolding. The current commands are inconsistent and should be consolidated into a more uniform structure. The plugin scaffolding should allow developers to create new plugins, add platform support, and discover plugins from both local and package sources.
+
+Consolidate the CLI commands and add plugin scaffolding:
+- `init <project-name>` initializes a new Crossweb project in an existing directory.
+- `dev` quickly builds and launches Vite in development mode for the current project.
+- `build` builds the current project in production mode, generate bundles, and prepares it for deployment.
+-  lete `nob android build` / `nob android build dev` default for Android release and `dev` for debug builds
+- `android init` scaffolds a new Android project from the bundled template
+- `android dev` to quickly build and launch the Android app in development mode
+- `android build` to build the Android app in production mode.
+- `android run` to launch the app on an emulator or device in production mode.
+- `plugin` to list all discovered plugins, both local and from `node_modules`.
+- `plugin init <name>` to scaffold a new plugin in the current project.
+- `plugin add <name>` to add a plugin from `node_modules` to the current project.
+- `plugin remove <name>` to remove a plugin from the current project.
 
 ## Application Commands
 
-### `nob init`
+### `init <project-name>`
+Initialize a Crossweb project in an existing directory. If a `project-name` is provided, it will create a new directory with that name and initialize the project inside it. This command sets up the necessary project structure, including configuration files and default templates.
+The app name, title, and other metadata are derived from the `project-name` argument or prompted from the user if not provided.
 
-Bootstraps the web frontend project in the local app workspace.
+Options:
+- `-f, --force`: Force initialization even if the directory is not empty.
+- `-d, --directory <path>`: Specify a custom directory for the project initialization.
+- `-t, --template <template-name>`: Choose a specific template for the project initialization.
+- `-A, --app-name <name>`: Set a custom application name for the project.
+- `-W, --window-title <title>`: Set a custom window title for the application.
 
-Example:
+- `-h, --help`: Display help information for the `init` command.
 
-```text
-nob init
-```
+### `dev`
+Run your app in development mode with hot reloading for C code. It also runs Vite in development mode for the frontend.
 
-### `nob config`
+Options:
+- `-p, --port <number>`: Specify a custom port for the development server.
+- `-o, --open`: Automatically open the default web browser to the development server URL.
+- `-v, --verbose`: Enable verbose logging for debugging purposes.
+- `--release`: Build the project in release mode instead of development mode.
+- `--no-watch`: Disable file watching and live reloading.
+- `--add-to-watch <file>`: Add a specific file to the watch list for live reloading.
+- `--no-dev-server`: Skip starting the development server and only build the project.
+- `-h, --help`: Display help information for the `dev` command.
 
-Generates a default configuration file and enables feature flags for the current project.
+### `build`
+Build the current project in production mode, generating bundles and preparing it for deployment.
 
-### `nob win run dev`
-
-Starts the Vite dev server and launches the Windows desktop host.
-
-Build-producing commands enable hot reload by default. Disable it for a command with:
-
-```text
-nob win dev -h=False
-nob android build -h=False
-```
-
-The supported build targets are Windows GCC, Linux, macOS, OpenBSD, and Android. iOS is not exposed until its builder is implemented.
-
-### `nob android init`
-
-Creates an Android application project from the bundled template.
-
-Flags:
-
-- `--package <package>`
-- `--app-name <name>`
-
-Example:
-
-```text
-nob android init --package com.acme.app --app-name "Acme"
-```
-
-### `nob android run dev`
-
-Starts the Vite dev server, builds a debug APK wired to that server, then installs and launches it on the emulator.
-
-### `nob android build`
-
-Builds a release APK and packages frontend assets into the application bundle.
-
-### `nob android build dev`
-
-Builds a debug APK that loads the web UI from the local Vite dev server at `10.0.2.2:5173`.
-
-### `nob android run` / `nob android install`
-
-Runs the app on an emulator or installs the produced APK on a device.
-
-## Plugin CLI Workflow (Planned)
-
-The intended plugin workflow should be split between local app development and published plugin packages.
-
-### 1. Local plugin scaffolding
-
-For app-local development, new plugins should be generated under the application tree:
-
-```text
-src/plugins/<plugin-name>/
-```
-
-This keeps the plugin source close to the app and makes it easy to edit, test, and debug.
-
-### 2. Published plugin package scaffolding
-
-For distribution, the CLI should scaffold a package directory named:
-
-```text
-crossweb-plugin-<plugin-name>
-```
-
-The JavaScript package name should follow the same convention:
-
-```text
-crossweb-plugin-<plugin-name>
-```
-
-and scoped packages should follow:
-
-```text
-@scope-name/crossweb-plugin-<plugin-name>
-```
-
-### 3. Planned plugin commands
-
-The CLI should expose commands such as:
-
-```text
-plugin new <name>
-plugin new <name> --no-api
-plugin new <name> --android
-plugin new <name> --ios
-plugin android add
-plugin ios add
-```
-
-Behavior:
-
-- `plugin new` creates the plugin project skeleton
-- `--no-api` skips JavaScript API scaffolding
-- `--android` adds an Android library project using Kotlin or Java
-- `--ios` adds an iOS package or bridge scaffold for future Swift support
-- `plugin android add` and `plugin ios add` can upgrade an existing plugin project with mobile support
-
-The generated plugin template should include:
-
-- a native C entry point for the plugin
-- a JS wrapper in `js/`
-- Android source under `android/` when requested
-- iOS source under `ios/` when requested
-- a minimal example command showing how C can trigger the mobile implementation
-
-## Plugin Discovery Model
-
-The CLI and build system should support two discovery paths:
-
-1. Local development path
-   - scan `src/plugins/` for app-local plugins
-
-2. Package/distribution path
-   - scan installed packages in `node_modules/` for names matching `crossweb-plugin-*` or `@scope/crossweb-plugin-*`
-
-The local path should remain the default authoring workflow. npm-style discovery should be optional and should not replace local plugin development.
-
-## Current Gaps and Design Notes
-
-- Plugin scaffolding is not implemented yet.
-- The Android flow assumes the Android SDK and toolchain are available on the host machine.
-- The CLI currently edits some generated source files in place for dev/build switching; this should eventually be replaced by templated or reversible patching.
-- Permission enforcement is not yet part of the CLI flow and should be integrated with config generation and runtime permission checks.
-
-## Future Roadmap Alignment
-
-The CLI should evolve toward these goals:
-
-- first-class plugin authoring commands
-- better platform subcommands such as `build windows`, `build macos`, `build linux`, and `build ios`
-- tighter integration with plugin capability declarations
-- improved packaging and release flows for desktop and mobile targets
-
-## Files of Interest
-
-- `nob.c` — main CLI entry and subcommand dispatch
-- `src_build/` — helper modules for templating, config, and platform build logic
-- `templates/android/` — Android project template used by the current CLI
-- `docs/PLUGIN_SPEC.md` — plugin runtime and packaging design
+Options:
+- `-o, --output <directory>`: Specify a custom output directory for the build artifacts.
+- `-d, --debug`: Builds with the debug flag.
+- `
