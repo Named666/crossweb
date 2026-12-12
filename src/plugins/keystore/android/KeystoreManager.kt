@@ -11,7 +11,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.biometric.BiometricPrompt
 import androidx.biometric.BiometricManager
 import androidx.appcompat.app.AppCompatActivity
-import android.util.Log
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.security.KeyStore
@@ -22,7 +21,6 @@ import javax.crypto.spec.GCMParameterSpec
 import android.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.security.SecureRandom
 
 object KeystoreManager {
 
@@ -50,7 +48,8 @@ object KeystoreManager {
 
     private val Context.secureDataStore: DataStore<Preferences> by preferencesDataStore(name = "secure_prefs")
 
-    private val PRIVATE_KEY_KEY = stringPreferencesKey("secp256k1_private_key")
+    // Persisted identifiers from the original signer. Existing ciphertext depends on both.
+    private val ENCRYPTED_VALUE_KEY = stringPreferencesKey("secp256k1_private_key")
     private const val KEY_ALIAS = "aes_key_for_secp256k1"
 
     @JvmStatic
@@ -82,48 +81,27 @@ object KeystoreManager {
 
     @JvmStatic
     fun encrypt(data: ByteArray): String {
-        return encryptPrivateKey(data)
+        return encryptBytes(data)
     }
 
     @JvmStatic
     fun decrypt(encryptedData: String): ByteArray {
-        return decryptPrivateKey(encryptedData)
+        return decryptBytes(encryptedData)
     }
 
     @JvmStatic
     fun save(context: Context, data: String) {
-        savePrivateKey(context, data)
+        saveEncryptedValue(context, data)
     }
 
     @JvmStatic
     fun load(context: Context): String? {
-        return loadPrivateKey(context)
+        return loadEncryptedValue(context)
     }
 
     // --- Helper implementations ---
     private const val GCM_TAG_LENGTH = 128 // bits
     private const val IV_LENGTH = 12 // bytes
-    // Lazy initialization - SecureRandom() can block for 30+ seconds on Android emulator
-    private val secureRandom by lazy { SecureRandom() }
-    private val secp256k1Order = java.math.BigInteger(
-        "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141",
-        16
-    )
-
-    @JvmStatic
-    fun generate(): String {
-        Log.d("Keystore", "generate() called")
-        val candidate = ByteArray(32)
-        Log.d("Keystore", "Generating random bytes...")
-        do {
-            secureRandom.nextBytes(candidate)
-        } while (java.math.BigInteger(1, candidate) == java.math.BigInteger.ZERO ||
-            java.math.BigInteger(1, candidate) >= secp256k1Order)
-        val result = candidate.joinToString("") { "%02x".format(it) }
-        Log.d("Keystore", "generate() returning: $result")
-        return result
-    }
-
     private fun authenticate() {
         val activity = activity ?: throw Exception("Activity not set")
         val latch = CountDownLatch(1)
@@ -157,16 +135,16 @@ object KeystoreManager {
         result.getOrThrow()
     }
 
-    private fun encryptPrivateKey(privateKeyBytes: ByteArray): String {
+    private fun encryptBytes(bytes: ByteArray): String {
         authenticate()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
-        val encrypted = cipher.doFinal(privateKeyBytes)
+        val encrypted = cipher.doFinal(bytes)
         val iv = cipher.getIV()
         return Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
     }
 
-    private fun decryptPrivateKey(encryptedBase64: String): ByteArray {
+    private fun decryptBytes(encryptedBase64: String): ByteArray {
         authenticate()
         val data = Base64.decode(encryptedBase64, Base64.DEFAULT)
         val iv = data.copyOfRange(0, IV_LENGTH)
@@ -178,17 +156,17 @@ object KeystoreManager {
         return cipher.doFinal(encrypted)
     }
 
-    private fun savePrivateKey(context: Context, encryptedBase64: String) {
+    private fun saveEncryptedValue(context: Context, encryptedBase64: String) {
         runBlocking {
             context.secureDataStore.edit { prefs ->
-                prefs[PRIVATE_KEY_KEY] = encryptedBase64
+                prefs[ENCRYPTED_VALUE_KEY] = encryptedBase64
             }
         }
     }
 
-    private fun loadPrivateKey(context: Context): String? {
+    private fun loadEncryptedValue(context: Context): String? {
         return runBlocking {
-            context.secureDataStore.data.first()[PRIVATE_KEY_KEY]
+            context.secureDataStore.data.first()[ENCRYPTED_VALUE_KEY]
         }
     }
 }

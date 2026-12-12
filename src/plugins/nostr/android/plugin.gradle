@@ -1,0 +1,11 @@
+def sources = file("../../src/plugins/nostr/android")
+android.sourceSets.test.java.srcDir(new File(sources, "test"))
+android.sourceSets.androidTest.java.srcDir(new File(sources, "androidTest"))
+android.buildTypes.each { variant ->
+    android.sourceSets[variant.name].manifest.srcFile(new File(sources, "AndroidManifest.xml"))
+}
+
+dependencies {
+    implementation "androidx.credentials:credentials:1.5.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"
+}

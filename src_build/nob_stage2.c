@@ -49,6 +49,7 @@ int main(int argc, char **argv)
     (void)argv;
 #endif
     if (!build_dist()) return 1;
+    if (argc == 2 && strcmp(argv[1], "--build-only") == 0) return 0;
 #if defined(CROSSWEB_HOTRELOAD) && !defined(CROSSWEB_TARGET_ANDROID)
 #ifdef _WIN32
     HWND hwnd = FindWindowA(NULL, "Crossweb");

@@ -1,8 +1,3 @@
-#include "common.h"
-
-bool cli_hotreload_enabled = true;
-int cli_argc = 0;
-char **cli_argv = NULL;
 /* Ensure the nob header exposes the stripped-prefix typedefs used throughout
     this file when compiled as a separate translation unit. Do NOT define
     NOB_IMPLEMENTATION here. */
@@ -12,17 +7,23 @@ char **cli_argv = NULL;
 #ifndef NOB_H_
 #include "../thirdparty/nob.h"
 #endif
+#include "common.h"
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <direct.h>
 #include <stdio.h> // for sprintf
 
+bool cli_hotreload_enabled = true;
+int cli_argc = 0;
+char **cli_argv = NULL;
+
 // Moved from config.c
 const char *get_package_name(void) {
     static char package_name[256];
     String_Builder gradle = {0};
     if (!read_entire_file("android/app/build.gradle.kts", &gradle)) return NULL;
+    da_append(&gradle, 0);
     const char *namespace_attr = "namespace = \"";
     char *pos = strstr(gradle.items, namespace_attr);
     if (!pos) { da_free(gradle); return NULL; }
@@ -116,18 +117,19 @@ bool mkdir_recursive(const char *path) {
     return mkdir_if_not_exists(temp);
 }
 
-bool copy_dir_recursive(const char *src, const char *dst) {
+bool copy_template_dir(const char *src, const char *dst) {
     Nob_File_Paths entries = {0};
     if (!read_entire_dir(src, &entries)) return false;
     for (size_t i = 0; i < entries.count; ++i) {
         const char *entry = entries.items[i];
         if (strcmp(entry, ".") == 0 || strcmp(entry, "..") == 0) continue;
+        if (!strcmp(entry, ".gradle") || !strcmp(entry, ".cxx") || !strcmp(entry, "build")) continue;
         char src_path[1024], dst_path[1024];
         sprintf(src_path, "%s/%s", src, entry);
         sprintf(dst_path, "%s/%s", dst, entry);
         if (is_dir(src_path)) {
             if (!mkdir_if_not_exists(dst_path)) return false;
-            if (!copy_dir_recursive(src_path, dst_path)) return false;
+            if (!copy_template_dir(src_path, dst_path)) return false;
         } else {
             if (!copy_file(src_path, dst_path)) return false;
         }
@@ -137,6 +139,9 @@ bool copy_dir_recursive(const char *src, const char *dst) {
 }
 
 bool remove_dir_recursive(const char *path) {
+    DWORD attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) return false;
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) return rmdir(path) == 0;
     Nob_File_Paths entries = {0};
     if (!read_entire_dir(path, &entries)) return false;
     for (size_t i = 0; i < entries.count; ++i) {
@@ -147,18 +152,23 @@ bool remove_dir_recursive(const char *path) {
         if (is_dir(subpath)) {
             if (!remove_dir_recursive(subpath)) return false;
         } else {
-            remove(subpath);
+            if (remove(subpath) != 0) return false;
         }
     }
     da_free(entries);
-    rmdir(path);
-    return true;
+    return rmdir(path) == 0;
 }
 
 bool replace_all_in_file(const char *path, const char *old_str, const char *new_str) {
     String_Builder content = {0};
     if (!read_entire_file(path, &content)) return false;
     String_Builder new_content = {0};
+    da_append(&content, 0);
+    --content.count;
+    if (!strstr(content.items, old_str) || strcmp(old_str, new_str) == 0) {
+        da_free(content);
+        return true;
+    }
     const char *search_start = content.items;
     size_t old_len = strlen(old_str), new_len = strlen(new_str);
     while (1) {
@@ -212,66 +222,10 @@ bool run_npm_command(const char *npm_cmd, bool background) {
     return result;
 }
 
-bool run_android_emulator(const char *avd_name, int wait_seconds) {
-    const char *android_home = getenv("ANDROID_HOME");
-    if (!android_home) {
-        nob_log(NOB_ERROR, "ANDROID_HOME environment variable is not set");
-        return false;
-    }
-    char emulator_path[1024];
-    sprintf(emulator_path, "%s\\emulator\\emulator.exe", android_home);
+bool ensure_android_device(void) {
     Cmd cmd = {0};
-    cmd_append(&cmd, emulator_path);
-    cmd_append(&cmd, "-avd");
-    cmd_append(&cmd, avd_name);
-    cmd_append(&cmd, "-no-snapshot");
-    cmd_append(&cmd, "-gpu");
-    cmd_append(&cmd, "off");
-    if (!cmd_run_async(cmd)) return false; // Run in background
-    // Give emulator process time to start.
-    cmd = (Cmd){0};
-    cmd_append(&cmd, "cmd");
-    cmd_append(&cmd, "/c");
-    cmd_append(&cmd, "timeout");
-    char timeout_str[16];
-    sprintf(timeout_str, "%d", wait_seconds);
-    cmd_append(&cmd, timeout_str);
-    cmd_append(&cmd, "/nobreak");
-    if (!cmd_run(&cmd)) return false;
-
-    // Wait for adb to detect a connected device.
-    cmd = (Cmd){0};
-    cmd_append(&cmd, "adb");
-    cmd_append(&cmd, "wait-for-device");
-    if (!cmd_run(&cmd)) return false;
-
-    // Poll until Android reports boot complete.
-    for (int i = 0; i < 180; ++i) {
-        cmd = (Cmd){0};
-        cmd_append(&cmd, "cmd");
-        cmd_append(&cmd, "/c");
-        cmd_append(&cmd, "adb");
-        cmd_append(&cmd, "shell");
-        cmd_append(&cmd, "getprop");
-        cmd_append(&cmd, "sys.boot_completed");
-        cmd_append(&cmd, "|");
-        cmd_append(&cmd, "findstr");
-        cmd_append(&cmd, "/R");
-        cmd_append(&cmd, "^1$");
-        if (cmd_run(&cmd)) {
-            nob_log(NOB_INFO, "Android emulator is ready");
-            return true;
-        }
-
-        cmd = (Cmd){0};
-        cmd_append(&cmd, "cmd");
-        cmd_append(&cmd, "/c");
-        cmd_append(&cmd, "timeout");
-        cmd_append(&cmd, "1");
-        cmd_append(&cmd, "/nobreak");
-        cmd_run(&cmd);
-    }
-
-    nob_log(NOB_ERROR, "Timed out waiting for Android emulator boot completion");
-    return false;
+    cmd_append(&cmd, "node", "src_build/project.mjs", "device", "default");
+    bool ready = cmd_run(&cmd);
+    cmd_free(cmd);
+    return ready;
 }

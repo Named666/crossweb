@@ -84,7 +84,21 @@ static bool get_dir_latest_time(const char *dir, FILETIME *latest) {
 // Get the latest modification time across all source directories
 static bool get_sources_latest_time(FILETIME *latest) {
     // ./src already contains ./src/plugins recursively.
-    return get_dir_latest_time(".\\src", latest);
+    bool found = get_dir_latest_time(".\\src", latest);
+    const char *extra = getenv("CROSSWEB_EXTRA_WATCH");
+    if (!extra || !*extra) return found;
+    char *paths = strdup(extra);
+    if (!paths) return found;
+    for (char *p = strtok(paths, ";"); p; p = strtok(NULL, ";")) {
+        WIN32_FILE_ATTRIBUTE_DATA attr;
+        if (GetFileAttributesExA(p, GetFileExInfoStandard, &attr) &&
+            CompareFileTime(&attr.ftLastWriteTime, latest) > 0) {
+            *latest = attr.ftLastWriteTime;
+            found = true;
+        }
+    }
+    free(paths);
+    return found;
 }
 
 static bool rebuild_plugin_dll(void) {
@@ -102,10 +116,13 @@ static bool rebuild_plugin_dll(void) {
     collect_plugin_libs(&plugin_libs);
 
     Cmd cmd = {0};
-    cmd_append(&cmd, "gcc");
+    cmd_append(&cmd, "node", "src_build/cached_gcc.mjs");
     cmd_append(&cmd, "-Wall", "-Wextra", "-ggdb");
     cmd_append(&cmd, "-I.");
-    cmd_append(&cmd, "-include", "build/config.h");
+    cmd_append(&cmd, "-I", "src_build", "-I", "thirdparty");
+    append_build_defines(&cmd);
+    const char *header = getenv("CROSSWEB_APP_HEADER");
+    if (header) cmd_append(&cmd, "-include", header);
     cmd_append(&cmd, "-DCROSSWEB_BUILDING_PLUG=1");
     cmd_append(&cmd, "-DWEBVIEW_WINAPI");
     cmd_append(&cmd, "-fPIC", "-shared");

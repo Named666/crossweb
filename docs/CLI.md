@@ -1,45 +1,46 @@
-# Crossweb CLI Specification
+# Crossweb CLI
 
-## Summary
+From the Crossweb directory on Windows, compile the driver with GCC. Project commands use Node.js and npm, and Android builds also require Gradle, a compatible JDK (verified with JDK 21), and the Android SDK/NDK.
 
-The Crossweb CLI is implemented as a single C-based entry point in `nob.c` and uses a two-stage build pattern. The first stage regenerates or re-executes the build helper, and the second stage performs the actual app or platform build steps. The current CLI already supports app initialization and platform-specific development flows for Windows and Android. Plugin scaffolding is the next major CLI feature and is still planned rather than fully implemented.
+```powershell
+gcc -o nob.exe nob.c
+.\nob.exe init my-app
+cd my-app
+.\nob.exe dev
+```
 
-## Current Implementation Status
+Run `.\nob.exe build` to produce a portable Windows bundle in `build/bundle/`. Distribute the whole directory. It contains the native executable, WebView2 loader, and static Vite assets. The app uses the installed WebView2 runtime. Running the driver without arguments retains the legacy Windows build.
 
-### What the CLI should do now
+| Command | Behavior |
+| --- | --- |
+| `init [project-name]` | Scaffold a project and install its frontend dependencies. |
+| `dev`, `win dev` | Build and launch the Windows app with Vite. |
+| `build`, `win build [dev]` | Bundle the Windows app. With the legacy `dev` argument, compile the Vite-backed development app without launching it. |
+| `config` | Edit project settings in the terminal and save them in `crossweb.json`. |
+| `clean` | Remove generated Windows, frontend and Android build directories. Custom bundle directories stay at their specified locations. |
+| `android` | Show Android subcommands. |
+| `android init` | Scaffold from the Android template. Accepts `--package` and `--app-name`. |
+| `android dev` | Start Vite and launch a debug APK on the emulator. |
+| `android build [dev]` | Build a release APK or a Vite-backed debug APK. The supplied template uses the debug signing key for local installs. |
+| `android run [dev]` | Build, install, and launch the selected APK. |
+| `android install` | Install the existing release APK with adb. |
+| `plugin` | List plugin commands, local plugins, and installed plugin packages. |
+| `plugin init <name>` | Scaffold a native C plugin under `src/plugins/`. |
+| `plugin add <name>` | Install an npm package in `web/` and copy its native plugin into the project. |
+| `plugin update <name>` | Install the latest package version and replace its local native copy. |
+| `plugin remove <name>` | Remove the local plugin and uninstall the package if managed by the CLI. |
+| `help [command [subcommand]]` | Show usage. Commands also accept a trailing `-h` or `--help`. |
+| `v`, `version`, `--version` | Print the CLI version. |
 
-- `init <project-name>` to bootstrap the web frontend project
-- `config` as a deprecated compatibility command; build flags are now supplied by the CLI
-- `win dev` to start Vite and launch a Windows desktop build in development mode
-- `win build` and `nob win build dev` to build a Windows desktop app in production mode or development mode.
-- `android init` / `nob android dev` / `nob android build [dev]` / `nob android run` / `nob android install`
-- Template copying, asset packaging, and Android build file generation
+Android launch commands use an authorized device or start an installed emulator. Set `ANDROID_SERIAL` to select a device or `CROSSWEB_AVD` to select an emulator.
 
-### What to do next
+The generated plugin includes a publishable npm manifest named `crossweb-plugin-<id>`. Packages following this naming convention can ship their native entry point at the package root, including scoped packages. Alternatively, plugin packages declare `"crossweb": {"plugin": "native"}` in their npm manifest. Ship the native sources under `native/` with an entry point named `lib.c` or `src/plugin.c`. They compile from `src/plugins/<id>/` after installation. The local directory uses the package name with the scope and `crossweb-plugin-` prefix removed and hyphens converted to underscores.
 
-Reconfigure the CLI to support a more consistent command structure and add plugin scaffolding. The current commands are inconsistent and should be consolidated into a more uniform structure. The plugin scaffolding should allow developers to create new plugins, add platform support, and discover plugins from both local and package sources.
+## Incremental native builds
 
-Consolidate the CLI commands and add plugin scaffolding:
-- `init <project-name>` initializes a new Crossweb project in an existing directory.
-- `dev` quickly builds and launches Vite in development mode for the current project.
-- `build` builds the current project in production mode, generate bundles, and prepares it for deployment.
--  lete `nob android build` / `nob android build dev` default for Android release and `dev` for debug builds
-- `clean` cleans the build artifacts for the current project.
-- `config` a TUI for configuring the current project and its build settings.
-- `help` displays help information for the CLI and its commands.
-- `help <command>` displays help information for a specific command.
-- `v` / `version` displays the current version of the Crossweb CLI.
-- `android` to list all available Android commands and options.
-- `android init` scaffolds a new Android project from the bundled template
-- `android dev` to quickly build and launch the Android app in development mode
-- `android build` to build the Android app in production mode.
-- `android install` to install the app on an emulator or device in production mode.
-- `android run` to launch the app on an emulator or device in production mode.
-- `plugin` to list all discovered plugins, both local and from `node_modules`. Also lists all available plugin commands and options.
-- `plugin init <name>` to scaffold a new plugin in the current project.
-- `plugin add <name>` to add a plugin using npm install and copy it into the current project from `node_modules`.
-- `plugin remove <name>` to remove a plugin from the current project and `node_modules`.
-- `plugin update <name>` to update a plugin in the current project (runs npm install to get the latest version from `node_modules`).
+The first Windows GCC build compiles native objects into `build/cache/gcc/`. Later builds and plugin hot reloads reuse unchanged objects and report how many were compiled or reused. Changes to a C file or one of its included headers invalidate the affected objects. Different compiler options and toolchains have separate entries. WebView2 compiles separately from the application host, so editing the window or a plugin can reuse the WebView2 object.
+
+Android keeps generated native files in place when their contents match, allowing the NDK build to reuse its objects for each ABI. Run `nob clean` for a cold build.
 
 ## Application Commands
 
@@ -90,11 +91,7 @@ Launch a text-based user interface (TUI) for configuring the current project and
 Options:
 - `-h, --help`: Display help information for the `config` command.
 
-The `config` command provides an interactive interface for developers to modify project settings, such as build flags, environment variables, and other configuration options. It allows for easy customization of the project without manually editing configuration files.
-
-They can define the name of the app, the window title, and other metadata. The TUI will also provide options to configure platform-specific settings for Windows and Android builds. Then it will use the Vite template to scaffold the frontend project and copy the necessary files into the project directory. The TUI will also allow developers to manage plugins, including adding, removing, and updating plugins for the project.
-
-After the configuration is complete, the TUI will save the settings to the appropriate configuration files, ensuring that the project is ready for development and deployment.
+The terminal prompts cover app name, window title, development port, hot reload, Android package name, and build environment variables. Press Enter to keep a value. After saving, choose an action to scaffold a frontend or Android project, manage plugins, or exit. Existing scripts using `config <feature>` can still generate the legacy build header.
 
 ### `help`
 Display help information for the CLI and its commands. When used without arguments, it lists all available commands and their descriptions. When used with a specific command, it provides detailed information about that command, including its options and usage examples.

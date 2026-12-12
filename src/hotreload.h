@@ -4,7 +4,6 @@
 #include <stdbool.h>
 
 #include "plug.h"
-#include "build/config.h"
 
 #ifdef CROSSWEB_HOTRELOAD
     #define PLUG(name, ...) extern name##_t *name;

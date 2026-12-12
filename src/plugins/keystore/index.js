@@ -1,4 +1,1 @@
-export { keystoreEncrypt, keystoreGenerate, keystoreDecrypt, keystoreSave, keystoreLoad } from './js/keystore.js';
-
-export default { keystoreEncrypt, keystoreGenerate, keystoreDecrypt, keystoreSave, keystoreLoad };
-
+export { default, keystoreEncrypt, keystoreDecrypt, keystoreSave, keystoreLoad, keystoreHasValue } from './js/keystore.js';

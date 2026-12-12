@@ -10,8 +10,8 @@ void android_set_build_mode(Android_Build_Mode mode) {
 
 static bool configure_main_activity_for_mode(const char *main_activity_path) {
     if (android_build_mode == ANDROID_BUILD_DEV) {
-        if (!replace_all_in_file(main_activity_path, "webView.loadUrl(\"https://appassets.androidplatform.net/index.html\")", "webView.loadUrl(\"http://10.0.2.2:5173\")")) return false;
-        if (!replace_all_in_file(main_activity_path, "webView.loadUrl(\"http://localhost:5173\")", "webView.loadUrl(\"http://10.0.2.2:5173\")")) return false;
+        if (!replace_all_in_file(main_activity_path, "webView.loadUrl(\"https://appassets.androidplatform.net/index.html\")", "webView.loadUrl(\"http://localhost:5173\")")) return false;
+        if (!replace_all_in_file(main_activity_path, "webView.loadUrl(\"http://10.0.2.2:5173\")", "webView.loadUrl(\"http://localhost:5173\")")) return false;
         return true;
     }
 
@@ -33,7 +33,7 @@ bool collect_c_files(const char *dir, Nob_File_Paths *files, const char *base) {
         } else {
             size_t len = strlen(entry);
             if (len > 2 && strcmp(entry + len - 2, ".c") == 0) {
-                if ((strcmp(entry, "mobile.c") == 0 || strcmp(entry, "desktop.c") == 0) && strstr(dir, "plugins/fs") != NULL) continue;
+                if ((strcmp(entry, "mobile.c") == 0 || strcmp(entry, "desktop.c") == 0) && strstr(dir, "/plugins/") != NULL) continue;
                 char rel_path[1024];
                 size_t base_len = strlen(base);
                 if (strlen(dir) == base_len) {
@@ -41,6 +41,7 @@ bool collect_c_files(const char *dir, Nob_File_Paths *files, const char *base) {
                 } else {
                     sprintf(rel_path, "%s/%s", dir + base_len + 1, entry);
                 }
+                if (strcmp(rel_path, "plugins/fs/path.c") == 0) continue;
                 da_append(files, nob_temp_strdup(rel_path));
             }
         }
@@ -50,44 +51,43 @@ bool collect_c_files(const char *dir, Nob_File_Paths *files, const char *base) {
 }
 
 bool generate_cmake_lists(const char *path) {
-    FILE *f = fopen(path, "w");
-    if (!f) return false;
-    fprintf(f, "cmake_minimum_required(VERSION 3.4.1)\n");
-    fprintf(f, "project(crossweb C)\n\n");
-    fprintf(f, "include_directories(${CMAKE_CURRENT_SOURCE_DIR})\n\n");
-    fprintf(f, "# Add your native source files here\n");
-    fprintf(f, "add_library(\n");
-    fprintf(f, "\tcrossweb\n");
-    fprintf(f, "\tSHARED\n");
+    Nob_String_Builder output = {0};
+    nob_sb_appendf(&output, "cmake_minimum_required(VERSION 3.4.1)\n");
+    nob_sb_appendf(&output, "project(crossweb C)\n\n");
+    nob_sb_appendf(&output, "include_directories(${CMAKE_CURRENT_SOURCE_DIR})\n\n");
+    nob_sb_appendf(&output, "# Add your native source files here\n");
+    nob_sb_appendf(&output, "add_library(\n");
+    nob_sb_appendf(&output, "\tcrossweb\n");
+    nob_sb_appendf(&output, "\tSHARED\n");
     Nob_File_Paths c_files = {0};
     if (!collect_c_files("android/app/src/main/c", &c_files, "android/app/src/main/c")) {
-        fclose(f);
+        da_free(output);
         return false;
     }
     for (size_t i = 0; i < c_files.count; ++i) {
-        fprintf(f, "\t%s\n", c_files.items[i]);
+        nob_sb_appendf(&output, "\t%s\n", c_files.items[i]);
     }
     da_free(c_files);
-    fprintf(f, ")\n\n");
-    fprintf(f, "# Link against Android log library\n");
-    fprintf(f, "find_library(\n");
-    fprintf(f, "\tlog-lib\n");
-    fprintf(f, "\tlog\n");
-    fprintf(f, ")\n");
-    fprintf(f, "target_link_libraries(\n");
-    fprintf(f, "\tcrossweb\n");
-    fprintf(f, "\t${log-lib}\n");
-    fprintf(f, ")\n");
-    fprintf(f, "\ntarget_compile_definitions(crossweb PRIVATE\n");
-    fprintf(f, "\tCROSSWEB_BUILDING_PLUG=1\n");
+    nob_sb_appendf(&output, ")\n\n");
+    nob_sb_appendf(&output, "# Link against Android log library\n");
+    nob_sb_appendf(&output, "find_library(\n");
+    nob_sb_appendf(&output, "\tlog-lib\n");
+    nob_sb_appendf(&output, "\tlog\n");
+    nob_sb_appendf(&output, ")\n");
+    nob_sb_appendf(&output, "target_link_libraries(\n");
+    nob_sb_appendf(&output, "\tcrossweb\n");
+    nob_sb_appendf(&output, "\t${log-lib}\n");
+    nob_sb_appendf(&output, ")\n");
+    nob_sb_appendf(&output, "\ntarget_compile_definitions(crossweb PRIVATE\n");
+    nob_sb_appendf(&output, "\tCROSSWEB_BUILDING_PLUG=1\n");
 #ifdef CROSSWEB_HOTRELOAD
-    fprintf(f, "\tCROSSWEB_HOTRELOAD=1\n");
+    nob_sb_appendf(&output, "\tCROSSWEB_HOTRELOAD=1\n");
 #endif
 #ifdef CROSSWEB_UNBUNDLE
-    fprintf(f, "\tCROSSWEB_UNBUNDLE=1\n");
+    nob_sb_appendf(&output, "\tCROSSWEB_UNBUNDLE=1\n");
 #endif
 #ifdef CROSSWEB_TARGET_ANDROID
-    fprintf(f, "\tCROSSWEB_TARGET_ANDROID=1\n");
+    nob_sb_appendf(&output, "\tCROSSWEB_TARGET_ANDROID=1\n");
 #endif
     Nob_File_Paths plugins = {0};
     if (nob_read_entire_dir("src/plugins", &plugins)) {
@@ -99,13 +99,18 @@ bool generate_cmake_lists(const char *path) {
             for (size_t j = strlen("CROSSWEB_PLUGIN_"); j < strlen(macro); ++j) {
                 macro[j] = (char)toupper((unsigned char)macro[j]);
             }
-            fprintf(f, "\t%s=1\n", macro);
+            nob_sb_appendf(&output, "\t%s=1\n", macro);
         }
         da_free(plugins);
     }
-    fprintf(f, ")\n");
-    fclose(f);
-    return true;
+    nob_sb_appendf(&output, ")\n");
+    Nob_String_Builder existing = {0};
+    bool same = file_exists(path) == 1 && read_entire_file(path, &existing) &&
+        existing.count == output.count && memcmp(existing.items, output.items, output.count) == 0;
+    bool result = same || write_entire_file(path, output.items, output.count);
+    da_free(existing);
+    da_free(output);
+    return result;
 }
 
 bool build_dist(void) {
@@ -150,39 +155,11 @@ bool build_dist(void) {
 
     if (!configure_main_activity_for_mode(main_activity_path)) return false;
 
-    if (!mkdir_if_not_exists("android/app/src/main/c")) return false;
-    if (!copy_file("src/android_bridge.c", "android/app/src/main/c/android_bridge.c")) return false;
-    char mangled[256], slashed[256];
-    mangle_package_name(mangled, package_name);
-    slash_package_name(slashed, package_name);
-    if (!replace_all_in_file("android/app/src/main/c/android_bridge.c", "__PACKAGE_MANGLED__", mangled)) return false;
-    if (!replace_all_in_file("android/app/src/main/c/android_bridge.c", "__PACKAGE_PATH__", slashed)) return false;
-    if (!copy_file("src/plug.c", "android/app/src/main/c/plug.c")) return false;
-    if (!copy_file("src/ipc.c", "android/app/src/main/c/ipc.c")) return false;
-    if (!copy_file("src/plug.h", "android/app/src/main/c/plug.h")) return false;
-    if (!copy_file("src/ipc.h", "android/app/src/main/c/ipc.h")) return false;
-
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins")) return false;
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins/fs")) return false;
-    if (!copy_file("src/plugins/fs/lib.c", "android/app/src/main/c/plugins/fs/lib.c")) return false;
-    if (!copy_file("src/plugins/fs/commands.c", "android/app/src/main/c/plugins/fs/commands.c")) return false;
-    if (!copy_file("src/plugins/fs/commands.h", "android/app/src/main/c/plugins/fs/commands.h")) return false;
-    if (!copy_file("src/plugins/fs/mobile.c", "android/app/src/main/c/plugins/fs/mobile.c")) return false;
-    if (!copy_file("src/plugins/fs/error.c", "android/app/src/main/c/plugins/fs/error.c")) return false;
-    if (!copy_file("src/plugins/fs/error.h", "android/app/src/main/c/plugins/fs/error.h")) return false;
-    if (!copy_file("src/plugins/fs/models.h", "android/app/src/main/c/plugins/fs/models.h")) return false;
-    if (!copy_file("src/plugins/fs/plugin.h", "android/app/src/main/c/plugins/fs/plugin.h")) return false;
-
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins/keystore")) return false;
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins/keystore/src")) return false;
-    if (!copy_file("src/plugins/keystore/src/plugin.c", "android/app/src/main/c/plugins/keystore/src/plugin.c")) return false;
-    if (!replace_all_in_file("android/app/src/main/c/plugins/keystore/src/plugin.c", "__PACKAGE__", package_name)) return false;
-    if (!copy_file("src/plugins/keystore/src/plugin.h", "android/app/src/main/c/plugins/keystore/src/plugin.h")) return false;
-
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins/nostr")) return false;
-    if (!mkdir_if_not_exists("android/app/src/main/c/plugins/nostr/src")) return false;
-    if (!copy_file("src/plugins/nostr/src/plugin.c", "android/app/src/main/c/plugins/nostr/src/plugin.c")) return false;
-    if (!copy_file("src/plugins/nostr/src/plugin.h", "android/app/src/main/c/plugins/nostr/src/plugin.h")) return false;
+    Nob_Cmd prepare = {0};
+    nob_cmd_append(&prepare, "node", "src_build/android_sources.mjs", package_name);
+    bool prepared = nob_cmd_run_sync(prepare);
+    nob_cmd_free(prepare);
+    if (!prepared) return false;
 
     if (!generate_cmake_lists("android/app/src/main/c/CMakeLists.txt")) return false;
     if (!generate_proguard_rules(package_name)) return false;

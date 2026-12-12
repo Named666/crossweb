@@ -1,40 +1,34 @@
 import {
   finalizeEvent,
   getPublicKey as getNostrPublicKey,
+  nip19,
   nip04,
   nip44,
 } from 'nostr-tools';
-import {
-  keystoreDecrypt,
-  keystoreEncrypt,
-  keystoreGenerate,
-  keystoreLoad,
-  keystoreSave,
-} from '../../keystore/js/keystore.js';
+import { createIdentityStore } from './identity.js';
+import { hex, parseSecret } from './keytr.js';
 
-const HEX_32 = /^[0-9a-f]{64}$/i;
+const identities = createIdentityStore();
 
-function bytesToHex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+export function normalizeNostrPrivateKey(value) {
+  const key = parseSecret(value);
+  try {
+    return { privateKeyHex: hex(key), publicKeyHex: getNostrPublicKey(key) };
+  } finally {
+    key.fill(0);
+  }
 }
 
-function hexToBytes(hex) {
-  if (!HEX_32.test(hex || '')) {
-    throw new Error('invalid nostr private key');
-  }
-
-  const out = new Uint8Array(32);
-  for (let i = 0; i < out.length; i += 1) {
-    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
+export const generateNostrIdentity = identities.generate;
+export const importNostrIdentity = identities.import;
+export const loadNostrIdentity = identities.load;
+export const forgetNostrIdentity = identities.forget;
+export async function hasStoredNostrIdentity() {
+  return Boolean(await identities.current());
 }
 
-function assertOk(result, fallback) {
-  if (!result || result.ok !== true) {
-    throw new Error((result && (result.msg || result.error)) || fallback);
-  }
-  return result;
+export function revealNostrSecretKey() {
+  return identities.withSecret(key => nip19.nsecEncode(key));
 }
 
 function normalizeUnsignedEvent(event) {
@@ -62,68 +56,52 @@ function normalizeUnsignedEvent(event) {
   };
 }
 
-async function loadOrCreatePrivateKeyHex() {
-  const loaded = await keystoreLoad();
-
-  if (loaded && loaded.ok === true && loaded.encrypted) {
-    const decrypted = assertOk(
-      await keystoreDecrypt(loaded.encrypted),
-      'failed to decrypt nostr private key',
-    );
-    if (!HEX_32.test(decrypted.privateKey || '')) {
-      throw new Error('stored nostr private key is invalid');
-    }
-    return decrypted.privateKey.toLowerCase();
-  }
-
-  const generated = assertOk(
-    await keystoreGenerate(),
-    'failed to generate nostr private key',
-  );
-  const privateKeyHex = (generated.privateKey || '').toLowerCase();
-  hexToBytes(privateKeyHex);
-  const encrypted = assertOk(
-    await keystoreEncrypt(privateKeyHex),
-    'failed to encrypt nostr private key',
-  );
-  assertOk(await keystoreSave(encrypted.encrypted), 'failed to store nostr private key');
-  return privateKeyHex;
-}
-
-export function createNostrSigner() {
-  async function getSecretKey() {
-    return hexToBytes(await loadOrCreatePrivateKeyHex());
+export function createNostrSigner(store = identities) {
+  function withConversation(pubkey, use) {
+    return store.withSecret(key => {
+      const conversation = nip44.getConversationKey(key, pubkey);
+      try {
+        return use(conversation);
+      } finally {
+        conversation.fill(0);
+      }
+    });
   }
 
   return {
     async getPublicKey() {
-      return getNostrPublicKey(await getSecretKey());
+      const pubkey = await store.current();
+      if (!pubkey) throw new Error('Load a passkey before signing');
+      return pubkey;
     },
 
     async signEvent(event) {
-      return finalizeEvent(normalizeUnsignedEvent(event), await getSecretKey());
+      const template = normalizeUnsignedEvent(event);
+      return store.withSecret(key => finalizeEvent(template, key));
     },
 
     nip04: {
-      async encrypt(pubkey, plaintext) {
-        return nip04.encrypt(await getSecretKey(), pubkey, plaintext);
-      },
-
-      async decrypt(pubkey, ciphertext) {
-        return nip04.decrypt(await getSecretKey(), pubkey, ciphertext);
-      },
+      encrypt: (pubkey, plaintext) => store.withSecret(key => nip04.encrypt(key, pubkey, plaintext)),
+      decrypt: (pubkey, ciphertext) => store.withSecret(key => nip04.decrypt(key, pubkey, ciphertext)),
     },
 
     nip44: {
-      async encrypt(pubkey, plaintext) {
-        const conversationKey = nip44.getConversationKey(await getSecretKey(), pubkey);
-        return nip44.encrypt(plaintext, conversationKey);
-      },
+      encrypt: (pubkey, plaintext) => withConversation(pubkey, key => nip44.encrypt(plaintext, key)),
+      decrypt: (pubkey, ciphertext) => withConversation(pubkey, key => nip44.decrypt(ciphertext, key)),
+    },
 
-      async decrypt(pubkey, ciphertext) {
-        const conversationKey = nip44.getConversationKey(await getSecretKey(), pubkey);
-        return nip44.decrypt(ciphertext, conversationKey);
-      },
+    async decryptZapEvent(event) {
+      const decrypted = await store.withSecret(key => nip04.decrypt(key, event.pubkey, event.content));
+      let decryptedEvent;
+      try {
+        decryptedEvent = JSON.parse(decrypted);
+      } catch {
+        throw new Error('decrypt_zap_event returned invalid event JSON');
+      }
+      if (!decryptedEvent || typeof decryptedEvent !== 'object' || Array.isArray(decryptedEvent)) {
+        throw new Error('decrypt_zap_event must return decrypted event JSON');
+      }
+      return decrypted;
     },
   };
 }

@@ -103,26 +103,26 @@ static bool ensure_jni_bindings(JNIEnv *env, jobject obj) {
     if (resolveInvokeMethodId == NULL || emitMethodId == NULL) {
         jclass cls = (*env)->FindClass(env, "__PACKAGE_PATH__/Ipc");
         if (cls == NULL) {
-            __android_log_print(ANDROID_LOG_ERROR, "{{APP_NAME}}", "Failed to find class");
+            __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "Failed to find class");
             return false;
         }
 
         resolveInvokeMethodId = (*env)->GetMethodID(env, cls, "resolveInvoke", "(Ljava/lang/String;Ljava/lang/String;)V");
         if (resolveInvokeMethodId == NULL) {
-            __android_log_print(ANDROID_LOG_ERROR, "{{APP_NAME}}", "Failed to find resolveInvoke method");
+            __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "Failed to find resolveInvoke method");
             return false;
         }
 
         emitMethodId = (*env)->GetMethodID(env, cls, "emit", "(Ljava/lang/String;Ljava/lang/String;)V");
         if (emitMethodId == NULL) {
-            __android_log_print(ANDROID_LOG_ERROR, "{{APP_NAME}}", "Failed to find emit method");
+            __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "Failed to find emit method");
             return false;
         }
     }
 
     if (global_vm == NULL) {
         if ((*env)->GetJavaVM(env, &global_vm) != JNI_OK) {
-            __android_log_print(ANDROID_LOG_ERROR, "{{APP_NAME}}", "Failed to get JavaVM");
+            __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "Failed to get JavaVM");
             return false;
         }
     }
@@ -130,7 +130,7 @@ static bool ensure_jni_bindings(JNIEnv *env, jobject obj) {
     if (global_obj == NULL) {
         global_obj = (*env)->NewGlobalRef(env, obj);
         if (global_obj == NULL) {
-            __android_log_print(ANDROID_LOG_ERROR, "{{APP_NAME}}", "Failed to create global object ref");
+            __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "Failed to create global object ref");
             return false;
         }
     }

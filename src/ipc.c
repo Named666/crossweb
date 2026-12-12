@@ -16,6 +16,7 @@
 //   → [event loop / background thread] → ipc_process_queue() → plug_invoke()
 //   → [plugin handles] → RespondCallback → ipc_response() → WebView/JNI
 //
+// Written by X, 12/12/2026
 // ============================================================================
 
 #include "ipc.h"
@@ -390,7 +391,7 @@ void ipc_log_response(const char *id, const char *response_json) {
         return;
     }
 #ifdef __ANDROID__
-    __android_log_print(ANDROID_LOG_ERROR, "Crossweb", "IPC/plugin error (id=%s): %s", id ? id : "", response_json);
+    __android_log_print(ANDROID_LOG_ERROR, "CrosswebIPC", "IPC/plugin error (id=%s)", id ? id : "");
 #else
     fprintf(stderr, "IPC/plugin error (id=%s): %s\n", id ? id : "", response_json);
     fflush(stderr);

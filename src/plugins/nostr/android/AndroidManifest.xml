@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data android:name="crossweb.plugins.nostr.Passkeys" android:value="crossweb.WebViewPlugin" />
+        <activity android:name="crossweb.plugins.nostr.Nip55SignerActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="nostrsigner" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

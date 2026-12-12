@@ -5,6 +5,9 @@ bool build_dist(void)
 {
     bool result = true;
     Cmd cmd = {0};
+    const char *header = getenv("CROSSWEB_APP_HEADER");
+    const char *debug = getenv("CROSSWEB_DEBUG");
+    const char *optimization = debug && strcmp(debug, "0") == 0 ? "-O2" : "-ggdb";
     Procs procs = {0};
     
     // Collect plugin source files automatically
@@ -19,12 +22,13 @@ bool build_dist(void)
     collect_plugin_libs(&plugin_libs);
 
 #ifdef CROSSWEB_HOTRELOAD
-    cmd_append(&cmd, "gcc");
-    cmd_append(&cmd, "-Wall", "-Wextra", "-ggdb");
+    cmd_append(&cmd, "node", "src_build/cached_gcc.mjs");
+    cmd_append(&cmd, "-Wall", "-Wextra", optimization);
     cmd_append(&cmd, "-I.");
     cmd_append(&cmd, "-I", "src_build");
     cmd_append(&cmd, "-I", "thirdparty");
     append_build_defines(&cmd);
+    if (header) cmd_append(&cmd, "-include", header);
     cmd_append(&cmd, "-DCROSSWEB_BUILDING_PLUG=1");
     cmd_append(&cmd, "-DWEBVIEW_WINAPI");
     cmd_append(&cmd, "-fPIC", "-shared");
@@ -47,18 +51,19 @@ bool build_dist(void)
     
     if (!cmd_run(&cmd)) return_defer(false);
 
-    cmd_append(&cmd, "gcc");
-    cmd_append(&cmd, "-Wall", "-Wextra", "-ggdb", "-Wno-unused-parameter", "-Wno-format", "-Wunknown-pragmas", "-Wunused-function", "-Wunused-variable");
+    cmd_append(&cmd, "node", "src_build/cached_gcc.mjs");
+    cmd_append(&cmd, "-Wall", "-Wextra", optimization, "-Wno-unused-parameter", "-Wno-format", "-Wunknown-pragmas", "-Wunused-function", "-Wunused-variable");
     cmd_append(&cmd, "-I.");
     cmd_append(&cmd, "-I", "src_build");
     cmd_append(&cmd, "-I", "thirdparty");
     append_build_defines(&cmd);
+    if (header) cmd_append(&cmd, "-include", header);
     cmd_append(&cmd, "-DWEBVIEW_WINAPI");
     cmd_append(&cmd, "-isystem", "thirdparty/webview-c/ms.webview2/include");
     cmd_append(&cmd, "-Wno-implicit-function-declaration");
     cmd_append(&cmd, "-o", "./build/crossweb");
     cmd_append(&cmd,
-        "./src/webview.c",
+        "./src/webview.c", "./src/webview_backend.c",
         "./src/ipc.c",
         "./src/hotreload_windows.c",
         "./src_build/nob_impl.c",
@@ -72,6 +77,7 @@ bool build_dist(void)
     }
     
     if (!cmd_run(&cmd)) {
+        if (header) return_defer(false);
         nob_log(NOB_WARNING, "Could not build crossweb.exe (it might be running).");
     }
 
@@ -94,16 +100,17 @@ bool build_dist(void)
         }
     }
 #else
-    cmd_append(&cmd, "gcc");
-    cmd_append(&cmd, "-Wall", "-Wextra", "-ggdb");
+    cmd_append(&cmd, "node", "src_build/cached_gcc.mjs");
+    cmd_append(&cmd, "-Wall", "-Wextra", optimization);
     cmd_append(&cmd, "-I.");
     cmd_append(&cmd, "-I", "src_build");
     cmd_append(&cmd, "-I", "thirdparty");
     append_build_defines(&cmd);
+    if (header) cmd_append(&cmd, "-include", header);
     cmd_append(&cmd, "-DWEBVIEW_WINAPI=1");
     cmd_append(&cmd, "-isystem", "thirdparty/webview-c/ms.webview2/include");
     cmd_append(&cmd, "-o", "./build/crossweb");
-    cmd_append(&cmd, "./src/plug.c", "./src/ipc.c", "./src/webview.c");
+    cmd_append(&cmd, "./src/plug.c", "./src/ipc.c", "./src/webview.c", "./src/webview_backend.c");
     
     // Add all discovered plugin sources
     for (size_t i = 0; i < plugin_sources.count; ++i) {

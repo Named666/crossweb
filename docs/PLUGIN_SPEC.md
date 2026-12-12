@@ -15,6 +15,7 @@ The project already has the foundations for this model, but the runtime is still
 - IPC between the webview and the native core is implemented in `src/ipc.c` and routed through the core runtime.
 - Desktop builds use a native WebView host, while Android support connects the WebView to C via JNI and can package plugin sources into the mobile build.
 - The current build flow already understands plugin directories under `src/plugins/` and can copy plugin assets into Android builds.
+- The CLI discovers installed npm plugins, scaffolds native plugins, and manages package installation and updates. See the [CLI reference](CLI.md).
 - Example plugins such as `fs` and `keystore` demonstrate the basic registration and command-dispatch pattern.
 
 ### What is partially implemented
@@ -29,7 +30,6 @@ The project already has the foundations for this model, but the runtime is still
 
 - Capability-based permission enforcement
 - Dynamic plugin loading and runtime plugin discovery
-- Formal plugin discovery from `node_modules`
 - iOS/Swift bridge and packaging
 - A fully scripted CLI workflow for plugin creation and mobile add-ons
 - Hot-reloading of plugins during development, including live updates while the app is running
@@ -105,6 +105,44 @@ The plugin template should make it easy to write a command in C that triggers a 
 ## Security Model
 
 Plugins should not expose privileged operations directly to the WebView. Instead, they should be routed through the core process and checked against an allowlist of capabilities before execution. The long-term goal is a central permission model that associates each plugin command with the minimum required privilege.
+
+### Keystore command requirements
+
+The keystore is a generic secure-storage plugin, not a Nostr identity manager. It encrypts/decrypts opaque byte payloads (hex transport) and saves/loads encrypted values. It does not generate keys, validate Nostr keys, or sign events. Nostr-specific key generation, `nsec`/hex import validation, public-key derivation, export, and signing belong to the `nostr` plugin.
+
+The keystore JavaScript API must fail closed when no native bridge is present. It must not store private keys in browser storage, encode them as reversible text, or log them.
+
+The native implementations protect encrypted values with platform facilities:
+
+- Android encrypts with an Android Keystore AES-GCM key requiring biometric or device-credential authentication, and stores only the encrypted value in DataStore.
+- Windows prompts for Windows Hello and uses DPAPI to protect the encrypted value saved for the current user.
+- iOS/Keychain support is not implemented; Swift packaging and bridging remain future work.
+
+`keystore.decrypt` is an authenticated operation. Its response necessarily returns the decrypted payload to the trusted app WebView so a signer plugin can use it. UI code must only request it for a signing operation or after the user explicitly chooses to reveal a backup, and must never render or persist the secret by default.
+
+### Nostr signer and NIP-55
+
+The `nostr` plugin owns Nostr key generation/import, imported-key validation,
+public-key derivation, NIP-55 parsing and validation, identity selection,
+method execution, approval semantics, and response shaping. It uses WebAuthn PRF for
+[NIP-K1 and NIP-K2 passkey identities](../src/plugins/nostr/README.md).
+The Android app acts as the NIP-55 signer. Its exported `nostrsigner:` entrypoint
+accepts requests and presents explicit one-time approval for every method,
+including `get_public_key`. Supported methods are `get_public_key`,
+`sign_event`, NIP-04/NIP-44 encrypt/decrypt, and `decrypt_zap_event`. The
+signer returns Intent results to Android clients or HTTPS callback/clipboard
+results to Web clients, and does not persist NIP-55 permissions or answer
+Content Resolver requests in the background. Web callbacks use the protocol's
+documented return options and append the result as one percent-encoded query
+value, including event JSON and gzip event results. The Web client decodes the
+query value once. Rejected or failed requests remain in the existing UI
+notice/error handling; because NIP-55 defines no Web error envelope, no error
+callback or clipboard success value is produced.
+
+The keystore has no Nostr key-format, import-validation, public-key-derivation,
+NIP-55 request-policy, or response-shaping responsibilities. Crossweb-only
+request aliases and extras-only payload forms remain Nostr-plugin
+compatibility behavior and cannot override conflicting canonical values.
 
 Planned policy features:
 

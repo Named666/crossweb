@@ -11,8 +11,7 @@
 #include <windows.h>
 
 
-#define WEBVIEW_IMPLEMENTATION
-#include "./thirdparty/webview-c/webview.h"
+#include "webview_backend.h"
 #endif
 
 #include "hotreload.h"
@@ -23,10 +22,11 @@
 
 static char g_start_url[MAX_PATH * 4];
 
+static struct webview *app_view;
 static char pending_invoke_id[IPC_MAX_ID_LEN] = {0};
 
 static void respond_to_js(const char *response) {
-    if (pending_invoke_id[0] == '\0') {
+    if (pending_invoke_id[0] == '\0' || !crossweb_is_app_page(app_view)) {
         return;
     }
     const char *payload = response ? response : "{\"ok\":true}";
@@ -107,31 +107,48 @@ static void ensure_webview2_loader_path(void) {
     }
 }
 
+#ifndef CROSSWEB_WINDOW_TITLE
+#define CROSSWEB_WINDOW_TITLE "Crossweb"
+#endif
+#ifndef CROSSWEB_DEV_PORT
+#define CROSSWEB_DEV_PORT 5173
+#endif
 static bool resolve_start_url(void) {
-    // Use Vite development server
-    strcpy(g_start_url, "http://localhost:5173");
+#if CROSSWEB_DEV_PORT
+    snprintf(g_start_url, sizeof(g_start_url), "http://localhost:%d", CROSSWEB_DEV_PORT);
+#else
+    g_start_url[0] = 0; // Navigate after WebView2 maps the bundle folder.
+#endif
     return true;
 }
 
 static void handle_external_invoke(struct webview *wv, const char *arg) {
-    (void)wv;
+    if (!crossweb_is_app_page(wv)) return;
     // Thin host callback: route untrusted input through centralized IPC validation.
     ipc_route_external_message("webview", arg, respond_to_js);
 }
 
 static void on_webview_ready(struct webview *wv) {
+#if CROSSWEB_DEV_PORT == 0
+    if (FAILED(crossweb_open_bundle(wv))) {
+        fprintf(stderr, "Could not open the bundled frontend.\n");
+        webview_terminate(wv);
+        return;
+    }
+#else
     (void)wv;
+#endif
     ipc_inject_bridge();
 }
 
 static void configure_webview(struct webview *wv) {
     memset(wv, 0, sizeof(*wv));
-    wv->title = "Crossweb";
+    wv->title = CROSSWEB_WINDOW_TITLE;
     wv->url = g_start_url;
     wv->width = 1280;
     wv->height = 800;
     wv->resizable = 1;
-    wv->debug = 1;
+    wv->debug = CROSSWEB_DEV_PORT != 0;
     wv->external_invoke_cb = handle_external_invoke;
     wv->ready_cb = on_webview_ready;
 }
@@ -151,10 +168,13 @@ int main(void) {
     if (plug_set_host_emit_event != NULL) {
         plug_set_host_emit_event(host_emit_event);
     }
+#else
+    plug_set_host_emit_event(host_emit_event);
 #endif
 
     struct webview wv;
     configure_webview(&wv);
+    app_view = &wv;
     if (webview_init(&wv) != 0) {
         fprintf(stderr, "Failed to initialize WebView2 host\n");
         return 1;

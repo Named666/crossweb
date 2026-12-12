@@ -91,8 +91,6 @@ CROSSWEB_API void plug_init(webview_t wv) {
 }
 
 CROSSWEB_API void plug_invoke(const char *cmd, const char *payload, RespondCallback respond) {
-    fprintf(stderr, "plug_invoke: cmd=%s payload=%s\n", cmd ? cmd : "NULL", payload ? payload : "NULL");
-    
     // **SECURITY BOUNDARY:** At this point, cmd has been:
     //   - Validated for length by ipc.c (IPC_MAX_CMD_LEN)
     //   - Unescaped and null-terminated
