@@ -8,7 +8,7 @@ import androidx.annotation.Keep
 
 import androidx.appcompat.app.AppCompatActivity
 
-class Ipc(val webView: WebView) {
+open class Ipc(val webView: WebView) {
     private var activity: AppCompatActivity? = null
 
     fun setActivity(act: AppCompatActivity) {
@@ -28,6 +28,7 @@ class Ipc(val webView: WebView) {
     fun postMessage(message: String?) {
         message?.let { m ->
             val url = webView.url ?: "unknown"
+            if (BuildConfig.DEBUG) Log.d("CrosswebIPC", "postMessage")
             this.ipc(url, m)
         }
     }
@@ -41,26 +42,29 @@ class Ipc(val webView: WebView) {
             val cmd = json.getString("cmd")
             val payload = if (json.isNull("payload")) "" else json.optString("payload", json.optJSONObject("payload")?.toString() ?: "")
             
-            Log.d("{{APP_NAME}}", "invoke called with id: $id, cmd: $cmd, payload: $payload")
+            if (BuildConfig.DEBUG) Log.d("CrosswebIPC", "invoke id=$id cmd=$cmd")
             nativeInvoke(id, cmd, payload)
         } catch (e: Exception) {
-            Log.e("{{APP_NAME}}", "Failed to parse invoke message: $message", e)
+            Log.e("CrosswebIPC", "Invoke failed (${e.javaClass.simpleName})")
         }
     }
 
     @Keep
     fun resolveInvoke(id: String, result: String) {
-        if (result.contains("\"error\"")) {
-            Log.e("{{APP_NAME}}", "IPC/plugin error (id=$id): $result")
-        } else {
-            Log.d("{{APP_NAME}}", "resolveInvoke called with result: $result")
+        if (BuildConfig.DEBUG) {
+            val response = runCatching { JSONObject(result) }.getOrNull()
+            if (response?.has("error") == true || response?.opt("ok") == false) {
+                Log.w("CrosswebIPC", "resolve id=$id failed")
+            } else {
+                Log.d("CrosswebIPC", "resolve id=$id")
+            }
         }
         // Escape for JS string embedding
         val safeId = org.json.JSONObject.quote(id)
         val safeResult = org.json.JSONObject.quote(result)
         webView.post {
             webView.evaluateJavascript(
-                "if(window.external&&window.external.onMessage){window.external.onMessage(JSON.parse($safeId),JSON.parse($safeResult));}",
+                "if(window.external&&window.external.onMessage){window.external.onMessage($safeId,JSON.parse($safeResult));}",
                 null
             )
         }
@@ -68,7 +72,7 @@ class Ipc(val webView: WebView) {
 
     @Keep
     fun emit(event: String, data: String) {
-        Log.d("{{APP_NAME}}", "emit called with event: $event, data: $data")
+        if (BuildConfig.DEBUG) Log.d("CrosswebIPC", "emit event=$event")
         val safeEvent = event.replace("\\", "\\\\").replace("\"", "\\\"")
         val safeData = data.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
         webView.post {

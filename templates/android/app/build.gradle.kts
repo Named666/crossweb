@@ -1,4 +1,4 @@
-import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.Sync
 
 plugins {
     id("com.android.application")
@@ -13,6 +13,7 @@ android {
         applicationId = "{{PACKAGE_NAME}}"
         minSdk = 24
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "1.0"
         externalNativeBuild {
@@ -65,25 +66,23 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.biometric:biometric:1.1.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
 // Copy plugin Android sources (Kotlin/Java) into the app module at build time
 
-val cleanPluginSources by tasks.registering(Delete::class) {
-    delete(file("${project.buildDir.path}/generated/pluginSources"))
-}
-
-val copyPluginSources by tasks.registering(Copy::class) {
+val copyPluginSources by tasks.registering(Sync::class) {
     val pluginsDir = file("../../src/plugins")
     from(pluginsDir) {
-        include("**/android/**/*.kt")
-        include("**/android/**/*.java")
+        include("**/android/*.kt")
+        include("**/android/*.java")
         includeEmptyDirs = false
     }
     into(file("${project.buildDir.path}/generated/pluginSources"))
     val namespace = android.namespace ?: "com.example.crossweb"
+    inputs.property("pluginNamespace", namespace)
     filter { it.replace("__PACKAGE__", namespace) }
     eachFile {
         val segments = relativePath.segments
@@ -100,5 +99,8 @@ android.sourceSets.getByName("main").java.srcDir(file("${project.buildDir.path}/
 android.sourceSets.getByName("main").kotlin.srcDir(file("${project.buildDir.path}/generated/pluginSources"))
 
 tasks.named("preBuild") {
-    dependsOn(cleanPluginSources, copyPluginSources)
+    dependsOn(copyPluginSources)
 }
+
+fileTree("../../src/plugins") { include("*/android/plugin.gradle") }
+    .sorted().forEach { apply(from = it) }

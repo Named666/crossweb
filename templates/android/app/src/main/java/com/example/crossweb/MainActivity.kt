@@ -10,7 +10,15 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.appcompat.app.AlertDialog
 
-class MainActivity : AppCompatActivity() {
+interface WebViewPlugin {
+    fun install(activity: AppCompatActivity, view: WebView)
+}
+
+open class MainActivity : AppCompatActivity() {
+
+    protected open fun createIpc(view: WebView): Ipc = Ipc(view)
+
+    protected open fun onWebPageFinished() {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,10 +47,10 @@ class MainActivity : AppCompatActivity() {
         webView.settings.javaScriptEnabled = true
         webView.settings.safeBrowsingEnabled = false
 
-        // Disable caching and storage to minimize data usage
+        // Disable the HTTP cache while allowing local app settings
         webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
         webView.settings.databaseEnabled = false
-        webView.settings.domStorageEnabled = false
+        webView.settings.domStorageEnabled = true
         webView.clearCache(true)
         webView.clearHistory()
 
@@ -52,7 +60,7 @@ class MainActivity : AppCompatActivity() {
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
-        // Makes sure links open inside the WebView instead of external browser
+        // Maeckes sure links open inside the WebView instead of external browser
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 return assetLoader.shouldInterceptRequest(request.url)
@@ -62,9 +70,10 @@ class MainActivity : AppCompatActivity() {
                 view?.evaluateJavascript("""
                     var meta = document.createElement('meta');
                     meta.httpEquiv = 'Content-Security-Policy';
-                    meta.content = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';";
+                    meta.content = "default-src 'self'; connect-src 'self' wss:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';";
                     document.head.appendChild(meta);
                 """, null)
+                onWebPageFinished()
             }
         }
 
@@ -84,8 +93,15 @@ class MainActivity : AppCompatActivity() {
         // Load native library
         System.loadLibrary("crossweb")
 
+        // Install origin-scoped plugin message handlers before the first navigation.
+        val metadata = packageManager.getApplicationInfo(packageName, android.content.pm.PackageManager.GET_META_DATA).metaData
+        metadata?.keySet()?.filter { metadata.get(it) == "crossweb.WebViewPlugin" }?.forEach { name ->
+            val plugin = Class.forName(name).getDeclaredConstructor().newInstance() as WebViewPlugin
+            plugin.install(this, webView)
+        }
+
         // Add JS interface
-        val ipc = Ipc(webView)
+        val ipc = createIpc(webView)
         ipc.setActivity(this)
         webView.addJavascriptInterface(ipc, "external")
 
