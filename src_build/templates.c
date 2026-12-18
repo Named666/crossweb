@@ -25,7 +25,7 @@ bool copy_template_with_replacements(const char *template_dir, const char *targe
     remove_dir_recursive(old_java_dir);
     char package_path[1024];
     slash_package_name(package_path, package_name);
-    char java_dir[1024];
+    char java_dir[4096];
     sprintf(java_dir, "%s/app/src/main/java/%s", target_dir, package_path);
     if (!mkdir_recursive(java_dir)) return false;
     char template_java_dir[1024];
@@ -37,7 +37,7 @@ bool copy_template_with_replacements(const char *template_dir, const char *targe
             if (strcmp(file, ".") == 0 || strcmp(file, "..") == 0) continue;
             size_t len = strlen(file);
             if (len > 3 && (strcmp(file + len - 3, ".kt") == 0 || strcmp(file + len - 5, ".java") == 0)) {
-                char template_file[1024], new_file[1024];
+                char template_file[4096], new_file[8192];
                 sprintf(template_file, "%s/%s", template_java_dir, file);
                 sprintf(new_file, "%s/%s", java_dir, file);
                 String_Builder content = {0};

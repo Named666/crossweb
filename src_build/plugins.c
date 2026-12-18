@@ -90,7 +90,7 @@ bool collect_plugin_sources(PluginPlatform platform, Nob_File_Paths *files) {
         snprintf(plugin_dir, sizeof(plugin_dir), "src/plugins/%s", plugin_name);
         
         // Check if this is a valid C plugin (has lib.c or src/plugin.c)
-        char lib_c_path[1024], plugin_c_path[1024];
+        char lib_c_path[2048], plugin_c_path[2048];
         snprintf(lib_c_path, sizeof(lib_c_path), "%s/lib.c", plugin_dir);
         snprintf(plugin_c_path, sizeof(plugin_c_path), "%s/src/plugin.c", plugin_dir);
         
@@ -159,7 +159,7 @@ bool copy_plugins_for_android(void) {
         }
         for (size_t j = 0; j < src_files.count; ++j) {
             const char *file = src_files.items[j];
-            char src[1024], dst[1024];
+            char src[2048], dst[2048];
             sprintf(src, "%s/%s", src_dir, file);
             sprintf(dst, "%s/%s", plugin_c_dir, file);
             if (!copy_file(src, dst)) {
@@ -198,7 +198,7 @@ bool copy_plugins_for_android(void) {
             nob_cmd_append(&copy_cmd, "/E");
             nob_cmd_append(&copy_cmd, "/I");
             nob_cmd_append(&copy_cmd, "/Y");
-            char guest_js_src_star[1024];
+            char guest_js_src_star[2048];
             sprintf(guest_js_src_star, "%s\\*", guest_js_src);
             nob_cmd_append(&copy_cmd, guest_js_src_star);
             nob_cmd_append(&copy_cmd, "web\\src");
@@ -218,7 +218,7 @@ bool copy_plugins_for_android(void) {
             nob_cmd_append(&copy_cmd, "/E");
             nob_cmd_append(&copy_cmd, "/I");
             nob_cmd_append(&copy_cmd, "/Y");
-            char permissions_src_star[1024];
+            char permissions_src_star[2048];
             sprintf(permissions_src_star, "%s\\*", permissions_src);
             nob_cmd_append(&copy_cmd, permissions_src_star);
             nob_cmd_append(&copy_cmd, "android\\app\\src\\main\\res");
@@ -234,7 +234,7 @@ bool copy_plugins_for_android(void) {
                 // target: android/app/src/main/java/<package_path>/plugins/<plugin_name>
                 char package_path[1024];
                 slash_package_name(package_path, package_name);
-                char target_dir[1024];
+                char target_dir[4096];
                 sprintf(target_dir, "android/app/src/main/java/%s/plugins/%s", package_path, plugin_name);
                 if (!mkdir_recursive(target_dir)) {
                     da_free(plugins);
@@ -247,7 +247,7 @@ bool copy_plugins_for_android(void) {
                         if (strcmp(file, ".") == 0 || strcmp(file, "..") == 0) continue;
                         size_t len = strlen(file);
                         if ((len > 3 && strcmp(file + len - 3, ".kt") == 0) || (len > 5 && strcmp(file + len - 5, ".java") == 0)) {
-                            char src_file[1024], dst_file[1024];
+                            char src_file[4096], dst_file[8192];
                             sprintf(src_file, "%s/%s", android_src_dir, file);
                             sprintf(dst_file, "%s/%s", target_dir, file);
                             if (!copy_file(src_file, dst_file)) {

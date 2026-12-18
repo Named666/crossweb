@@ -142,7 +142,7 @@ int nob_cli_main(int argc, char **argv)
                 for (char *p = package_path; *p; ++p) {
                     if (*p == '.') *p = '/';
                 }
-                char main_activity_path[1024];
+                char main_activity_path[4096];
                 sprintf(main_activity_path, "android/app/src/main/java/%s/MainActivity.kt", package_path);
 
                 // Start Vite dev server in background
