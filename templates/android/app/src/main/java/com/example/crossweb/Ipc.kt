@@ -1,13 +1,15 @@
 package {{PACKAGE_NAME}}
 
-import android.webkit.*
+import android.webkit.WebView
 import android.util.Log
-import kotlin.jvm.JvmStatic
-
 import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlin.jvm.JvmStatic
 
 class Ipc(val webView: WebView) {
         private var activity: AppCompatActivity? = null
+        private var allowedOrigins: Set<String> = emptySet()
 
         fun setActivity(act: AppCompatActivity) {
             activity = act
@@ -21,46 +23,36 @@ class Ipc(val webView: WebView) {
         fun getActivity(): AppCompatActivity {
             return activity!!
         }
-    // The WebView URL is the main frame only. Navigation policy in MainActivity
-    // is what keeps untrusted documents out. This check is not frame isolation.
-    private fun pageIsTrusted(): Boolean {
-        val url = webView.url ?: return false
-        if (url == "https://appassets.androidplatform.net" ||
-            url.startsWith("https://appassets.androidplatform.net/")) {
-            return true
-        }
-        val match = Regex("^(https?)://(localhost|127\\.0\\.0\\.1):([0-9]{1,5})(/.*)?$").matchEntire(url)
-            ?: return false
-        val port = match.groupValues[3].toIntOrNull() ?: return false
-        return port in 1..65535
-    }
 
     private fun identifierOk(value: String): Boolean {
         return value.matches(Regex("^[A-Za-z0-9._:-]+$"))
     }
 
-    @JavascriptInterface
-    fun postMessage(message: String?) {
-        if (!pageIsTrusted()) {
-            Log.e("{{APP_NAME}}", "rejected postMessage from untrusted page")
-            return
-        }
-        message?.let { m ->
-            val url = webView.url ?: "unknown"
-            this.ipc(url, m)
+    /* Called by the web-process listener. sourceOrigin and isMainFrame come
+       from WebViewCompat, not from the main-frame URL. */
+    fun handleMessage(sourceOrigin: String, isMainFrame: Boolean, data: String): String {
+        val reply = nativeHandleMessage(sourceOrigin, isMainFrame, data)
+        return reply ?: "{\"ok\":false,\"error\":\"permission denied\"}"
+    }
+
+    fun installDocumentStartBridge(script: String): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+        if (allowedOrigins.isEmpty() || script.isEmpty()) return false
+        return try {
+            WebViewCompat.addDocumentStartJavaScript(webView, script, allowedOrigins)
+            true
+        } catch (e: RuntimeException) {
+            Log.e("{{APP_NAME}}", "document-start bridge rejected")
+            false
         }
     }
 
-    @JavascriptInterface
-    fun invoke(cmd: String, payload: String): String {
-        if (!pageIsTrusted()) {
-            Log.e("{{APP_NAME}}", "rejected invoke from untrusted page")
-            return ""
-        }
-        val id = java.util.UUID.randomUUID().toString()
-        Log.d("{{APP_NAME}}", "invoke called with cmd: $cmd")
-        nativeInvoke(id, cmd, payload)
-        return id
+    fun prepareBridge(origins: Set<String>, devOrigin: String?) {
+        allowedOrigins = origins
+        nativeSetDevOrigin(devOrigin ?: "")
+        nativeResetBridge()
+        nativeAttachBridge()
+        nativeInjectBridge()
     }
 
     fun resolveInvoke(id: String, result: String) {
@@ -108,7 +100,10 @@ class Ipc(val webView: WebView) {
         nativeSetAppDataRoot(path)
     }
 
-    private external fun ipc(url: String, message: String)
-    private external fun nativeInvoke(id: String, cmd: String, payload: String)
     private external fun nativeSetAppDataRoot(path: String)
+    private external fun nativeSetDevOrigin(origin: String)
+    private external fun nativeResetBridge()
+    private external fun nativeAttachBridge()
+    private external fun nativeInjectBridge()
+    private external fun nativeHandleMessage(sourceOrigin: String, isMainFrame: Boolean, data: String): String?
 }

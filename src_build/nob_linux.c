@@ -42,6 +42,51 @@ static bool append_pkg_config(Cmd *cmd) {
     return false;
 }
 
+static bool append_one_pkg(Cmd *cmd, const char *package) {
+    char command[256];
+    char line[8192];
+    FILE *pipe;
+    int status;
+    char *cursor;
+    snprintf(command, sizeof(command), "pkg-config --cflags --libs %s", package);
+    pipe = popen(command, "r");
+    if (pipe == NULL) return false;
+    if (fgets(line, sizeof(line), pipe) == NULL) {
+        pclose(pipe);
+        return false;
+    }
+    status = pclose(pipe);
+    if (status != 0) return false;
+    cursor = line;
+    while (*cursor) {
+        char *tok = cursor;
+        while (*cursor && *cursor != ' ' && *cursor != '\t' && *cursor != '\n' && *cursor != '\r') cursor++;
+        if (*cursor) {
+            *cursor = '\0';
+            cursor++;
+        }
+        if (tok[0] != '\0') cmd_append(cmd, tok);
+    }
+    return true;
+}
+
+static bool build_web_extension(void) {
+    Cmd cmd = {0};
+    bool ok;
+    if (!mkdir_if_not_exists("build/webext")) return false;
+    cmd_append(&cmd, "cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror");
+    cmd_append(&cmd, "-o", "./build/webext/libcrosswebwebext.so", "./src/web_extension.c");
+    if (!append_one_pkg(&cmd, "webkit2gtk-web-extension-4.1") &&
+        !append_one_pkg(&cmd, "webkit2gtk-web-extension-4.0")) {
+        nob_log(NOB_ERROR, "webkit2gtk web-process extension headers were not found");
+        cmd_free(cmd);
+        return false;
+    }
+    ok = cmd_run(&cmd);
+    cmd_free(cmd);
+    return ok;
+}
+
 static void append_host_sources(Cmd *cmd) {
     cmd_append(cmd,
         "./src/host_linux.c",
@@ -65,6 +110,7 @@ bool build_dist(void)
     }
 
     nob_log(NOB_INFO, "Building the Linux host against the system WebKitGTK WebView");
+    if (!build_web_extension()) return_defer(false);
 
 #if CROSSWEB_HOTRELOAD
     cmd_append(&cmd, "cc");

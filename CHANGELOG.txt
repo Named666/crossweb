@@ -1,3 +1,9 @@
+2026-12-18
+- ipc_inject_bridge(void) registers one document-start bridge on the primary WebView. Linux reloads keep a single registration.
+- Linux attributes bridge calls with a WebKit web-process extension. A same-origin child frame is denied. Scheme responses do not use libsoup headers.
+- POSIX fs reads and writes stay on the directory fd taken at fs_set_root, so a later swap of that path does not retarget the jail. Windows stays path-based and was not compiled.
+- Android template drops addJavascriptInterface for the bridge and uses WebViewCompat frame and origin data. That template was not compiled.
+
 2026-11-07
 - Linux host uses the distro WebKitGTK WebView and bundled assets.
 - app.ping is the only granted command. fs access is confined to app data.

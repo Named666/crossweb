@@ -78,7 +78,7 @@ window.external.listen('plugin.event', (data) => {
 
 ### 3.1 Permission System
 - **Enforced now**: `plug_invoke` denies every `plugin.command` unless that exact pair was granted with `plug_grant` or loaded from `crossweb.permissions`. The shipped file grants nothing. A missing or malformed grant file does not open access.
-- **Not enforced**: `crossweb.config.json`, the per-plugin JSON files under `permissions/`, path/network sandboxes, and origin checks on the Windows host. Android's template restricts `JavascriptInterface` calls to the asset origin and local dev URLs, but that template has not been executed in CI.
+- **Not enforced**: `crossweb.config.json`, the per-plugin JSON files under `permissions/`, and the Windows host at runtime. Android no longer exposes the bridge through `addJavascriptInterface`. The template uses `WebViewCompat` `isMainFrame` and the document origin, and it has not been executed.
 
 ### 3.2 Sandboxing
 - **File Access**: Restrict to app directories

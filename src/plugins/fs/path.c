@@ -16,10 +16,20 @@
 #include <direct.h>
 #include <windows.h>
 #else
+#include <pthread.h>
 #include <unistd.h>
+static pthread_mutex_t g_root_mu = PTHREAD_MUTEX_INITIALIZER;
+#define ROOT_LOCK() pthread_mutex_lock(&g_root_mu)
+#define ROOT_UNLOCK() pthread_mutex_unlock(&g_root_mu)
+#endif
+
+#ifdef _WIN32
+#define ROOT_LOCK() ((void)0)
+#define ROOT_UNLOCK() ((void)0)
 #endif
 
 static char g_root[SAFE_OPEN_PATH_MAX];
+static int g_root_fd = -1;
 
 bool fs_set_root(const char *root) {
     char resolved[SAFE_OPEN_PATH_MAX];
@@ -27,15 +37,39 @@ bool fs_set_root(const char *root) {
     if (root == NULL || root[0] == '\0') return false;
 #ifdef _WIN32
     if (GetFullPathNameA(root, sizeof(resolved), resolved, NULL) == 0) return false;
-#else
-    if (realpath(root, resolved) == NULL) return false;
-#endif
     if (stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+    ROOT_LOCK();
     if (snprintf(g_root, sizeof(g_root), "%s", resolved) >= (int)sizeof(g_root)) {
         g_root[0] = '\0';
+        ROOT_UNLOCK();
         return false;
     }
+    ROOT_UNLOCK();
     return true;
+#else
+    {
+        int fd;
+        if (realpath(root, resolved) == NULL) return false;
+        fd = open(resolved, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) return false;
+        if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            close(fd);
+            return false;
+        }
+        ROOT_LOCK();
+        if (g_root_fd >= 0) close(g_root_fd);
+        g_root_fd = fd;
+        if (snprintf(g_root, sizeof(g_root), "%s", resolved) >= (int)sizeof(g_root)) {
+            close(g_root_fd);
+            g_root_fd = -1;
+            g_root[0] = '\0';
+            ROOT_UNLOCK();
+            return false;
+        }
+        ROOT_UNLOCK();
+        return true;
+    }
+#endif
 }
 
 const char *fs_get_root(void) {
@@ -43,8 +77,24 @@ const char *fs_get_root(void) {
 }
 
 void fs_clear_root(void) {
+    ROOT_LOCK();
+#ifndef _WIN32
+    if (g_root_fd >= 0) close(g_root_fd);
+    g_root_fd = -1;
+#endif
     g_root[0] = '\0';
+    ROOT_UNLOCK();
 }
+
+#ifndef _WIN32
+static int borrow_root_fd(void) {
+    int fd = -1;
+    ROOT_LOCK();
+    if (g_root_fd >= 0) fd = dup(g_root_fd);
+    ROOT_UNLOCK();
+    return fd;
+}
+#endif
 
 static bool mkdir_one(const char *path) {
 #ifdef _WIN32
@@ -102,11 +152,26 @@ FsError fs_read_file(const ReadFileRequest *req, char **content, size_t *size) {
     if (req == NULL || req->path == NULL || content == NULL || size == NULL) return FS_ERROR_INVALID_PATH;
     if (g_root[0] == '\0') return FS_ERROR_PERMISSION_DENIED;
     if (!safe_relative_path(req->path, relative, sizeof(relative))) return FS_ERROR_INVALID_PATH;
+#ifndef _WIN32
+    {
+        int rootfd = borrow_root_fd();
+        int read_ok;
+        if (rootfd < 0) return FS_ERROR_PERMISSION_DENIED;
+        read_ok = safe_read_at(rootfd, relative, &data, &len, 1024 * 1024);
+        close(rootfd);
+        if (!read_ok) {
+            if (errno == ENOENT) return FS_ERROR_FILE_NOT_FOUND;
+            if (errno == ELOOP || errno == EACCES || errno == EPERM) return FS_ERROR_PERMISSION_DENIED;
+            return FS_ERROR_IO_ERROR;
+        }
+    }
+#else
     if (!safe_read_file(g_root, relative, &data, &len, 1024 * 1024)) {
         if (errno == ENOENT) return FS_ERROR_FILE_NOT_FOUND;
         if (errno == ELOOP || errno == EACCES || errno == EPERM) return FS_ERROR_PERMISSION_DENIED;
         return FS_ERROR_IO_ERROR;
     }
+#endif
     *content = (char *)data;
     *size = len;
     return FS_ERROR_NONE;
@@ -121,7 +186,16 @@ FsError fs_write_file(const WriteFileRequest *req) {
     if (req == NULL || req->path == NULL || req->content == NULL) return FS_ERROR_INVALID_PATH;
     if (g_root[0] == '\0') return FS_ERROR_PERMISSION_DENIED;
     if (!safe_relative_path(req->path, relative, sizeof(relative))) return FS_ERROR_INVALID_PATH;
+#ifndef _WIN32
+    {
+        int rootfd = borrow_root_fd();
+        if (rootfd < 0) return FS_ERROR_PERMISSION_DENIED;
+        fd = safe_open_at(rootfd, relative, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        close(rootfd);
+    }
+#else
     fd = safe_open_relative(g_root, relative, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+#endif
     if (fd < 0) {
         if (errno == ELOOP || errno == EACCES || errno == EPERM) return FS_ERROR_PERMISSION_DENIED;
         return FS_ERROR_IO_ERROR;

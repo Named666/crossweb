@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #if !CROSSWEB_HOTRELOAD
 #include "plugins/fs/path.h"
@@ -22,31 +23,13 @@ static WebKitWebView *g_view = NULL;
 static char g_assets[SAFE_OPEN_PATH_MAX];
 static char g_dev_origin[512];
 static int g_smoke = 0;
+static int g_frame_test = 0;
 static int g_smoke_status = 2;
+static int g_smoke_hits = 0;
+static int g_bridge_denied = 0;
 static guint g_smoke_timeout = 0;
-
-static const char *bridge_js =
-    "(function(){"
-    "if(window.external&&window.external.__bridgeInstalled)return;"
-    "window.external=window.external||{};"
-    "window.external.__bridgeInstalled=true;"
-    "var SEP=String.fromCharCode(30);"
-    "function encodePayload(value){"
-    "if(value===undefined||value===null)return '';"
-    "var text=(typeof value==='string')?value:JSON.stringify(value);"
-    "var bytes=new TextEncoder().encode(text);"
-    "var bin='';"
-    "for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);"
-    "return btoa(bin);"
-    "}"
-    "window.external.invoke=function(cmd,payload){"
-    "var id=Math.random().toString(36).slice(2)+Date.now().toString(36);"
-    "var normalized=(payload===undefined||payload===null)?'':(typeof payload==='string'?payload:JSON.stringify(payload));"
-    "var encoded=encodePayload(normalized);"
-    "window.webkit.messageHandlers.crossweb.postMessage(id+SEP+String(cmd||'')+SEP+encoded);"
-    "return id;"
-    "};"
-    "})();";
+static char g_ext_dir[SAFE_OPEN_PATH_MAX];
+static WebKitUserScript *g_bridge_script = NULL;
 
 static char g_pending_id[IPC_MAX_ID_LEN];
 
@@ -143,18 +126,49 @@ static void on_title(GObject *object, GParamSpec *pspec, gpointer user_data) {
     const char *title = webkit_web_view_get_title(WEBKIT_WEB_VIEW(object));
     (void)pspec;
     (void)user_data;
-    if (!g_smoke || title == NULL) return;
+    if (title == NULL) return;
+    if (g_frame_test) {
+        if (strcmp(title, "crossweb-frame-ok") != 0 && strcmp(title, "crossweb-frame-fail") != 0) return;
+#if !CROSSWEB_HOTRELOAD
+        {
+            int status = strcmp(title, "crossweb-frame-ok") == 0 ? 0 : 1;
+            if (status == 0 && (g_bridge_denied < 1 || app_ping_entered != 1 || fs_commands_entered != 0)) status = 1;
+            fprintf(stderr, "frame: title=%s denied=%d ping_entered=%d fs_entered=%d bridge_regs=%d\n",
+                    title, g_bridge_denied, app_ping_entered, fs_commands_entered, ipc_bridge_registration_count());
+            finish_smoke(status);
+        }
+#else
+        finish_smoke(strcmp(title, "crossweb-frame-ok") == 0 ? 0 : 1);
+#endif
+        return;
+    }
+    if (!g_smoke) return;
+#if !CROSSWEB_HOTRELOAD
+    if (g_smoke_hits == 1 && strcmp(title, "crossweb-reloading") == 0) {
+        g_smoke_hits = 2;
+        webkit_web_view_reload(WEBKIT_WEB_VIEW(object));
+        return;
+    }
+#endif
     if (strcmp(title, "crossweb-smoke-ok") != 0 && strcmp(title, "crossweb-smoke-fail") != 0) return;
     {
         int status = strcmp(title, "crossweb-smoke-ok") == 0 ? 0 : 1;
 #if !CROSSWEB_HOTRELOAD
-        if (status == 0 && (fs_commands_entered != 0 || app_ping_entered < 1)) {
-            fprintf(stderr, "smoke: page reported success but fs_entered=%d ping_entered=%d\n",
-                    fs_commands_entered, app_ping_entered);
+        if (status == 0 && g_smoke_hits == 0) {
+            g_smoke_hits = 1;
+            webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(object),
+                                                "document.title='crossweb-reloading'",
+                                                -1, NULL, NULL, NULL, NULL, NULL);
+            return;
+        }
+        if (status == 0 && g_smoke_hits < 2) return;
+        if (status == 0 && (fs_commands_entered != 0 || app_ping_entered != 2 || ipc_bridge_registration_count() != 1)) {
+            fprintf(stderr, "smoke: reload check failed fs=%d ping=%d regs=%d\n",
+                    fs_commands_entered, app_ping_entered, ipc_bridge_registration_count());
             status = 1;
         }
-        fprintf(stderr, "smoke: title=%s fs_entered=%d ping_entered=%d\n",
-                title, fs_commands_entered, app_ping_entered);
+        fprintf(stderr, "smoke: title=%s fs_entered=%d ping_entered=%d bridge_regs=%d\n",
+                title, fs_commands_entered, app_ping_entered, ipc_bridge_registration_count());
 #else
         fprintf(stderr, "smoke: title=%s\n", title);
 #endif
@@ -163,19 +177,75 @@ static void on_title(GObject *object, GParamSpec *pspec, gpointer user_data) {
     }
 }
 
-static void on_message(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer user_data) {
-    JSCValue *value;
-    char *text;
-    (void)manager;
+static gboolean on_user_message(WebKitWebView *view, WebKitUserMessage *message, gpointer user_data) {
+    GVariant *params;
+    const char *uri = NULL;
+    const char *framed = NULL;
+    gboolean is_main = FALSE;
+    (void)view;
     (void)user_data;
-    value = webkit_javascript_result_get_js_value(result);
-    if (!jsc_value_is_string(value)) return;
-    text = jsc_value_to_string(value);
-    if (!ipc_handle_js_message(text)) {
-        fprintf(stderr, "IPC: dropped malformed message\n");
+    if (g_strcmp0(webkit_user_message_get_name(message), "crossweb.invoke") != 0) return FALSE;
+    params = webkit_user_message_get_parameters(message);
+    if (params == NULL || !g_variant_is_of_type(params, G_VARIANT_TYPE("(ssb)"))) {
+        g_bridge_denied++;
+        return TRUE;
     }
-    g_free(text);
+    g_variant_get(params, "(&s&sb)", &uri, &framed, &is_main);
+    if (!bridge_caller_allowed(uri, is_main ? 1 : 0, CROSSWEB_APP_ORIGIN, g_dev_origin)) {
+        g_bridge_denied++;
+        fprintf(stderr, "bridge: denied sender uri=%s main=%d\n", uri ? uri : "", is_main ? 1 : 0);
+        return TRUE;
+    }
+    if (!ipc_handle_js_message(framed)) {
+        fprintf(stderr, "IPC: dropped malformed message\n");
+        return TRUE;
+    }
     drain_ipc();
+    return TRUE;
+}
+
+static bool linux_install_bridge(const char *script, void *userdata) {
+    WebKitUserContentManager *manager = userdata;
+    if (manager == NULL || script == NULL || g_bridge_script != NULL) return false;
+    g_bridge_script = webkit_user_script_new(script,
+                                            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+                                            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+                                            NULL, NULL);
+    webkit_user_content_manager_add_script(manager, g_bridge_script);
+    return true;
+}
+
+static int find_extension_dir(const char *argv0, char *out, size_t cap) {
+    char exe[SAFE_OPEN_PATH_MAX];
+    char candidate[SAFE_OPEN_PATH_MAX];
+    const char *env = getenv("CROSSWEB_WEBEXT");
+    if (env != NULL && env[0] != '\0') {
+        snprintf(candidate, sizeof(candidate), "%s/libcrosswebwebext.so", env);
+        if (access(candidate, R_OK) == 0 && snprintf(out, cap, "%s", env) < (int)cap) return 1;
+    }
+    if (access("build/webext/libcrosswebwebext.so", R_OK) == 0) {
+        char *real = realpath("build/webext", NULL);
+        int ok = real != NULL && snprintf(out, cap, "%s", real) < (int)cap;
+        free(real);
+        if (ok) return 1;
+    }
+    exe[0] = '\0';
+    if (argv0 != NULL) {
+        char *real = realpath(argv0, NULL);
+        if (real != NULL) {
+            snprintf(exe, sizeof(exe), "%s", real);
+            free(real);
+        }
+    }
+    if (exe[0] != '\0') {
+        char *slash = strrchr(exe, '/');
+        if (slash != NULL) {
+            *slash = '\0';
+            snprintf(candidate, sizeof(candidate), "%s/webext/libcrosswebwebext.so", exe);
+            if (access(candidate, R_OK) == 0 && snprintf(out, cap, "%s/webext", exe) < (int)cap) return 1;
+        }
+    }
+    return 0;
 }
 
 static gboolean on_smoke_timeout(gpointer user_data) {
@@ -202,13 +272,13 @@ int main(int argc, char **argv) {
     int kept = 1;
     WebKitWebContext *context;
     WebKitUserContentManager *manager;
-    WebKitUserScript *user_script;
     WebKitSettings *settings;
     GtkWidget *window;
     const char *start_uri;
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--smoke") == 0) g_smoke = 1;
+        else if (strcmp(argv[i], "--frame-test") == 0) g_frame_test = 1;
         else argv[kept++] = argv[i];
     }
     argc = kept;
@@ -241,16 +311,21 @@ int main(int argc, char **argv) {
         webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "crossweb");
     }
 
-    manager = webkit_user_content_manager_new();
-    g_signal_connect(manager, "script-message-received::crossweb", G_CALLBACK(on_message), NULL);
-    if (!webkit_user_content_manager_register_script_message_handler(manager, "crossweb")) {
-        fprintf(stderr, "crossweb: failed to register the native bridge\n");
+    if (!find_extension_dir(argc > 0 ? argv[0] : NULL, g_ext_dir, sizeof(g_ext_dir))) {
+        fprintf(stderr, "crossweb: WebKit web-process extension is missing; refusing an unattributed bridge\n");
         return 1;
     }
-    user_script = webkit_user_script_new(bridge_js, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-                                        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
-    webkit_user_content_manager_add_script(manager, user_script);
-    webkit_user_script_unref(user_script);
+    webkit_web_context_set_web_extensions_directory(context, g_ext_dir);
+    webkit_web_context_set_web_extensions_initialization_user_data(context, g_variant_new_string(ipc_bridge_script()));
+    webkit_web_context_add_path_to_sandbox(context, g_ext_dir, TRUE);
+
+    manager = webkit_user_content_manager_new();
+    ipc_set_bridge_installer(linux_install_bridge, manager);
+    ipc_inject_bridge();
+    if (ipc_bridge_registration_count() != 1) {
+        fprintf(stderr, "crossweb: ipc_inject_bridge did not register the primary document script\n");
+        return 1;
+    }
 
     g_view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
                                           "web-context", context,
@@ -264,6 +339,7 @@ int main(int argc, char **argv) {
     webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
     g_signal_connect(g_view, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
     g_signal_connect(g_view, "notify::title", G_CALLBACK(on_title), NULL);
+    g_signal_connect(g_view, "user-message-received", G_CALLBACK(on_user_message), NULL);
 
     window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(window), 900, 640);
@@ -272,11 +348,12 @@ int main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(g_view));
     gtk_widget_show_all(window);
 
-    start_uri = (g_dev_origin[0] != '\0' && dev_url != NULL) ? dev_url : CROSSWEB_APP_PAGE;
+    if (g_frame_test) start_uri = "crossweb://app/frame-test.html";
+    else start_uri = (g_dev_origin[0] != '\0' && dev_url != NULL) ? dev_url : CROSSWEB_APP_PAGE;
     webkit_web_view_load_uri(g_view, start_uri);
-    if (g_smoke) g_smoke_timeout = g_timeout_add(15000, on_smoke_timeout, NULL);
+    if (g_smoke || g_frame_test) g_smoke_timeout = g_timeout_add(15000, on_smoke_timeout, NULL);
     gtk_main();
     ipc_set_eval(NULL, NULL);
     ipc_deinit();
-    return g_smoke ? g_smoke_status : 0;
+    return (g_smoke || g_frame_test) ? g_smoke_status : 0;
 }

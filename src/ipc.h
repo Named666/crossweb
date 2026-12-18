@@ -26,7 +26,14 @@ bool ipc_handle_js_message(const char *message);
 /* Host delivers JavaScript. The callback must copy script if it runs it later. */
 typedef bool (*IpcEvalFn)(const char *script, void *userdata);
 void ipc_set_eval(IpcEvalFn fn, void *userdata);
+/* Registers the bridge on the primary WebView at document start. Must not
+   install it into subframes. Return false if registration did not happen. */
+typedef bool (*IpcInstallBridgeFn)(const char *script, void *userdata);
+void ipc_set_bridge_installer(IpcInstallBridgeFn fn, void *userdata);
 void ipc_inject_bridge(void);
+void ipc_reset_bridge(void);
+int ipc_bridge_registration_count(void);
+const char *ipc_bridge_script(void);
 void ipc_response(const char *id, const char *response_json);
 void ipc_emit_event(const char *event, const char *data_json);
 void ipc_deinit(void);

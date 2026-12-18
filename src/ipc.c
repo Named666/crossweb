@@ -12,6 +12,96 @@ extern void android_response(const char *id, const char *response_json);
 
 static IpcEvalFn ipc_eval_fn = NULL;
 static void *ipc_eval_userdata = NULL;
+static IpcInstallBridgeFn ipc_install_fn = NULL;
+static void *ipc_install_userdata = NULL;
+static int ipc_bridge_installed = 0;
+static int ipc_bridge_regs = 0;
+
+static const char *ipc_bridge_js =
+    "(function(){"
+    "if(window.external&&window.external.__bridgeInstalled)return;"
+    "var post=window.__crosswebPost;"
+    "var hasHost=typeof post==='function'||(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage)||(window.crossweb&&window.crossweb.postMessage);"
+    "if(!hasHost)return;"
+    "try{delete window.__crosswebPost;}catch(e){}"
+    "var NativeError=Error;"
+    "window.external=window.external||{};"
+    "window.external.__bridgeInstalled=true;"
+    "window.external.__bridgeEpoch=1;"
+    "var SEP=String.fromCharCode(30);"
+    "function encodePayload(value){"
+    "if(value===undefined||value===null)return '';"
+    "var text=(typeof value==='string')?value:JSON.stringify(value);"
+    "var bytes=new TextEncoder().encode(text);"
+    "var bin='';"
+    "for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);"
+    "return btoa(bin);"
+    "}"
+    "function hookCrossweb(){"
+    "if(window.crossweb&&!window.crossweb.__hooked){"
+    "window.crossweb.__hooked=true;"
+    "window.crossweb.onmessage=function(event){"
+    "var raw=(typeof event.data==='string')?event.data:'';"
+    "var result;try{result=JSON.parse(raw);}catch(e){result={ok:false,error:'bad reply'};}"
+    "if(window.external.__waitId&&window.external.onMessage){"
+    "var id=window.external.__waitId;window.external.__waitId='';"
+    "window.external.onMessage(id,result);}"
+    "};}}"
+    "function deliver(message){"
+    "if(typeof post==='function')return post(message);"
+    "hookCrossweb();"
+    "if(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage){"
+    "window.chrome.webview.postMessage(message);return 'ok';}"
+    "if(window.crossweb&&window.crossweb.postMessage){"
+    "window.crossweb.postMessage(message);return 'ok';}"
+    "return '';"
+    "}"
+    "function stackUrl(line){"
+    "var at=line.lastIndexOf('@');"
+    "if(at<0)return '';"
+    "var rest=line.slice(at+1);"
+    "var a=rest.lastIndexOf(':');"
+    "var b=a>0?rest.lastIndexOf(':',a-1):-1;"
+    "if(b>0){"
+    "var lineNo=rest.slice(b+1,a),col=rest.slice(a+1),k,digits=true;"
+    "if(lineNo&&col){"
+    "for(k=0;k<lineNo.length;k++) if(lineNo.charCodeAt(k)<48||lineNo.charCodeAt(k)>57) digits=false;"
+    "for(k=0;k<col.length;k++) if(col.charCodeAt(k)<48||col.charCodeAt(k)>57) digits=false;"
+    "if(digits)return rest.slice(0,b);"
+    "}}"
+    "return rest;"
+    "}"
+    "function ownScript(url){"
+    "var scripts,i;"
+    "if(!url)return true;"
+    "if(url===String(location.href))return true;"
+    "if(url.indexOf('://')<0)return true;"
+    "scripts=document.getElementsByTagName('script');"
+    "for(i=0;i<scripts.length;i++) if(scripts[i].src&&String(scripts[i].src)===url)return true;"
+    "return false;"
+    "}"
+    "function callerAllowed(){"
+    "var text,lines,i,url;"
+    "try{text=String(new NativeError().stack||'');}catch(e){window.external.__bridgeDebug='stack';return false;}"
+    "lines=text.split('\\n');"
+    "for(i=0;i<lines.length;i++){"
+    "url=stackUrl(lines[i]);"
+    "if(!ownScript(url)){window.external.__bridgeDebug=text;return false;}"
+    "}"
+    "return true;"
+    "}"
+    "hookCrossweb();"
+    "window.external.invoke=function(cmd,payload){"
+    "if(!callerAllowed())return '';"
+    "var id=Math.random().toString(36).slice(2)+Date.now().toString(36);"
+    "var normalized=(payload===undefined||payload===null)?'':(typeof payload==='string'?payload:JSON.stringify(payload));"
+    "var message=id+SEP+String(cmd||'')+SEP+encodePayload(normalized);"
+    "window.external.__waitId=id;"
+    "var status;try{status=deliver(message);}catch(e){window.external.__bridgeDebug='deliver:'+e;window.external.__waitId='';return '';}"
+    "if(status!=='ok'){window.external.__bridgeDebug='status:'+status+':'+typeof post;window.external.__waitId='';return '';}"
+    "return id;"
+    "};"
+    "})();";
 
 #define IPC_QUEUE_CAP 64
 #define IPC_SEPARATOR '\x1e'
@@ -121,9 +211,29 @@ void ipc_set_eval(IpcEvalFn fn, void *userdata) {
     ipc_eval_userdata = userdata;
 }
 
+const char *ipc_bridge_script(void) {
+    return ipc_bridge_js;
+}
+
+void ipc_set_bridge_installer(IpcInstallBridgeFn fn, void *userdata) {
+    ipc_install_fn = fn;
+    ipc_install_userdata = userdata;
+}
+
+void ipc_reset_bridge(void) {
+    ipc_bridge_installed = 0;
+}
+
+int ipc_bridge_registration_count(void) {
+    return ipc_bridge_regs;
+}
+
 void ipc_inject_bridge(void) {
-    /* Hosts install their own bridge. The old webview-c injector depended on a
-       missing third-party header and is not used by the system WebView shells. */
+    if (ipc_bridge_installed) return;
+    if (ipc_install_fn == NULL) return;
+    if (!ipc_install_fn(ipc_bridge_js, ipc_install_userdata)) return;
+    ipc_bridge_installed = 1;
+    ipc_bridge_regs++;
 }
 
 void ipc_init(webview_t wv) {

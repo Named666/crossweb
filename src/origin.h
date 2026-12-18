@@ -23,6 +23,11 @@ bool origin_dev_url_allowed(const char *url, char *out, size_t cap);
 /* True when uri's origin equals app_origin, or dev_origin when that is non-empty. */
 bool origin_is_trusted(const char *uri, const char *app_origin, const char *dev_origin);
 
+/* Sender must be the main frame and that frame's own document origin must be
+   trusted. A same-origin iframe is denied. A main-frame URL check is not used. */
+bool bridge_caller_allowed(const char *source_uri, int is_main_frame,
+                           const char *app_origin, const char *dev_origin);
+
 #ifdef __cplusplus
 }
 #endif

@@ -133,11 +133,29 @@ static void test_host_config(void) {
     CHECK(!origin_is_trusted("http://evil.test/", CROSSWEB_APP_ORIGIN, origin));
 }
 
+static void test_caller(void) {
+    CHECK(bridge_caller_allowed("crossweb://app/index.html", 1, CROSSWEB_APP_ORIGIN, NULL));
+    CHECK(bridge_caller_allowed("https://appassets.androidplatform.net/index.html", 1, CROSSWEB_ANDROID_APP_ORIGIN, NULL));
+    CHECK(bridge_caller_allowed("https://crossweb.localhost/index.html", 1, CROSSWEB_WINDOWS_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("crossweb://app/child.html", 0, CROSSWEB_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("https://appassets.androidplatform.net/child.html", 0, CROSSWEB_ANDROID_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("https://crossweb.localhost/child.html", 0, CROSSWEB_WINDOWS_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("https://evil.example/index.html", 1, CROSSWEB_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("https://crossweb.localhost.evil/index.html", 1, CROSSWEB_WINDOWS_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("https://appassets.androidplatform.net.evil/x", 1, CROSSWEB_ANDROID_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed("", 1, CROSSWEB_APP_ORIGIN, NULL));
+    CHECK(!bridge_caller_allowed(NULL, 1, CROSSWEB_APP_ORIGIN, NULL));
+    CHECK(bridge_caller_allowed("http://127.0.0.1:5173/index.html", 1, CROSSWEB_APP_ORIGIN, "http://127.0.0.1:5173"));
+    CHECK(!bridge_caller_allowed("http://127.0.0.1:5173/child.html", 0, CROSSWEB_APP_ORIGIN, "http://127.0.0.1:5173"));
+    CHECK(!bridge_caller_allowed("http://127.0.0.1:5173/index.html", 1, CROSSWEB_APP_ORIGIN, NULL));
+}
+
 int main(void) {
     test_origin();
     test_assets();
     test_assets_jail();
     test_host_config();
+    test_caller();
     if (failures != 0) {
         fprintf(stderr, "test_bounds: %d checks, %d failures\n", checks, failures);
         return 1;

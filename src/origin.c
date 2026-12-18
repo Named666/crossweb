@@ -104,6 +104,13 @@ bool origin_dev_url_allowed(const char *url, char *out, size_t cap) {
     return true;
 }
 
+bool bridge_caller_allowed(const char *source_uri, int is_main_frame,
+                           const char *app_origin, const char *dev_origin) {
+    if (!is_main_frame) return false;
+    if (source_uri == NULL || source_uri[0] == '\0') return false;
+    return origin_is_trusted(source_uri, app_origin, dev_origin);
+}
+
 bool origin_is_trusted(const char *uri, const char *app_origin, const char *dev_origin) {
     char origin[512];
     if (!origin_extract(uri, origin, sizeof(origin))) return false;

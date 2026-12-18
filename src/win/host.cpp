@@ -41,29 +41,8 @@ static char g_dev_origin[512];
 static wchar_t g_assets_wide[SAFE_OPEN_PATH_MAX];
 static int g_smoke = 0;
 static int g_smoke_status = 2;
-
-static const wchar_t *bridge_js =
-    L"(function(){"
-    L"if(window.external&&window.external.__bridgeInstalled)return;"
-    L"window.external=window.external||{};"
-    L"window.external.__bridgeInstalled=true;"
-    L"var SEP=String.fromCharCode(30);"
-    L"function encodePayload(value){"
-    L"if(value===undefined||value===null)return '';"
-    L"var text=(typeof value==='string')?value:JSON.stringify(value);"
-    L"var bytes=new TextEncoder().encode(text);"
-    L"var bin='';"
-    L"for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);"
-    L"return btoa(bin);"
-    L"}"
-    L"window.external.invoke=function(cmd,payload){"
-    L"var id=Math.random().toString(36).slice(2)+Date.now().toString(36);"
-    L"var normalized=(payload===undefined||payload===null)?'':(typeof payload==='string'?payload:JSON.stringify(payload));"
-    L"var encoded=encodePayload(normalized);"
-    L"window.chrome.webview.postMessage(id+SEP+String(cmd||'')+SEP+encoded);"
-    L"return id;"
-    L"};"
-    L"})();";
+static bool g_bridge_script_added = false;
+static bool g_navigated = false;
 
 static bool debug_enabled(void) {
     const char *env = getenv("CROSSWEB_WEBVIEW_DEBUG");
@@ -81,6 +60,45 @@ static void narrow_copy(const wchar_t *wide, char *out, size_t cap) {
 
 static void widen_copy(const char *text, wchar_t *out, size_t cap) {
     MultiByteToWideChar(CP_UTF8, 0, text, -1, out, (int)cap);
+}
+
+static void navigate_primary(void) {
+    if (g_view == NULL || g_navigated) return;
+    g_navigated = true;
+    if (g_dev_origin[0] != '\0') {
+        wchar_t dev[2048];
+        const char *url = getenv("CROSSWEB_DEV_URL");
+        widen_copy(url ? url : "", dev, sizeof(dev) / sizeof(dev[0]));
+        g_view->Navigate(dev);
+    } else {
+        g_view->Navigate(L"https://crossweb.localhost/index.html");
+    }
+}
+
+static bool win_install_bridge(const char *script, void *userdata) {
+    wchar_t wide[65536];
+    HRESULT hr;
+    (void)userdata;
+    if (g_view == NULL || script == NULL || g_bridge_script_added) return false;
+    if (MultiByteToWideChar(CP_UTF8, 0, script, -1, wide, (int)(sizeof(wide) / sizeof(wide[0]))) == 0) {
+        return false;
+    }
+    hr = g_view->AddScriptToExecuteOnDocumentCreated(
+        wide,
+        Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+            [](HRESULT error, LPCWSTR) -> HRESULT {
+                if (FAILED(error)) {
+                    fprintf(stderr, "crossweb: bridge script was not registered before navigation (hr=0x%08lx)\n",
+                            (unsigned long)error);
+                    PostQuitMessage(1);
+                    return error;
+                }
+                navigate_primary();
+                return S_OK;
+            }).Get());
+    if (FAILED(hr)) return false;
+    g_bridge_script_added = true;
+    return true;
 }
 
 static bool uri_trusted(const wchar_t *wide) {
@@ -164,11 +182,26 @@ static HRESULT on_controller_created(HRESULT hr, ICoreWebView2Controller *contro
         view3->SetVirtualHostNameToFolderMapping(
             L"crossweb.localhost", g_assets_wide, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY);
     }
-    g_view->AddScriptToExecuteOnDocumentCreated(bridge_js, nullptr);
     g_view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-        [](ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
+        [](ICoreWebView2 *sender, ICoreWebView2WebMessageReceivedEventArgs *args) -> HRESULT {
             LPWSTR message = nullptr;
+            LPWSTR source = nullptr;
+            LPWSTR document = nullptr;
             char narrow[IPC_MAX_PAYLOAD_LEN + IPC_MAX_CMD_LEN + IPC_MAX_ID_LEN + 8];
+            bool same_document = false;
+            args->get_Source(&source);
+            if (sender != nullptr) sender->get_Source(&document);
+            if (source != nullptr && document != nullptr && wcscmp(source, document) == 0) {
+                same_document = true;
+            }
+            if (!same_document || source == nullptr || !uri_trusted(source)) {
+                fprintf(stderr, "bridge: denied sender\n");
+                CoTaskMemFree(source);
+                CoTaskMemFree(document);
+                return S_OK;
+            }
+            CoTaskMemFree(source);
+            CoTaskMemFree(document);
             args->TryGetWebMessageAsString(&message);
             if (message != NULL) {
                 narrow_copy(message, narrow, sizeof(narrow));
@@ -214,13 +247,12 @@ static HRESULT on_controller_created(HRESULT hr, ICoreWebView2Controller *contro
             CoTaskMemFree(title);
             return S_OK;
         }).Get(), nullptr);
-    if (g_dev_origin[0] != '\0') {
-        wchar_t dev[2048];
-        const char *url = getenv("CROSSWEB_DEV_URL");
-        widen_copy(url ? url : "", dev, sizeof(dev) / sizeof(dev[0]));
-        g_view->Navigate(dev);
-    } else {
-        g_view->Navigate(L"https://crossweb.localhost/index.html");
+    ipc_set_bridge_installer(win_install_bridge, nullptr);
+    ipc_inject_bridge();
+    if (ipc_bridge_registration_count() != 1) {
+        fprintf(stderr, "crossweb: ipc_inject_bridge did not register the primary document script\n");
+        PostQuitMessage(1);
+        return E_FAIL;
     }
     return S_OK;
 }

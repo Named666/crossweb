@@ -9,6 +9,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import android.util.Log
 
 class MainActivity : AppCompatActivity() {
@@ -43,9 +45,8 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url?.toString() ?: return true
-                // Applies to main-frame and subframe navigations. This stops an
-                // untrusted document from loading. It does not make the
-                // JavascriptInterface able to tell frames apart.
+                // Applies to main-frame and subframe navigations. Frame identity
+                // for the bridge is isMainFrame on the WebMessageListener.
                 if (!isTrusted(url)) {
                     Log.e(TAG, "blocked navigation")
                     return true
@@ -62,7 +63,25 @@ class MainActivity : AppCompatActivity() {
         val ipc = Ipc(webView)
         ipc.setActivity(this)
         ipc.setAppDataRoot(filesDir.absolutePath)
-        webView.addJavascriptInterface(ipc, "external")
+
+        val origins = linkedSetOf(APP_ORIGIN)
+        devOrigin?.let { origins.add(it) }
+        val listenerOk = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        val scriptOk = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!listenerOk || !scriptOk) {
+            Log.e(TAG, "WebView lacks frame-aware document-start messaging; bridge not installed")
+        } else {
+            WebViewCompat.addWebMessageListener(webView, "crossweb", origins) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+                val data = message.data
+                val reply = if (data is String) {
+                    ipc.handleMessage(sourceOrigin.toString(), isMainFrame, data)
+                } else {
+                    "{\"ok\":false,\"error\":\"permission denied\"}"
+                }
+                replyProxy.postMessage(reply)
+            }
+            ipc.prepareBridge(origins, devOrigin)
+        }
 
         val start = devUrl ?: "https://appassets.androidplatform.net/index.html"
         webView.loadUrl(start)

@@ -347,6 +347,48 @@ static void test_ipc_framing(void) {
     CHECK(!ipc_receive(&msg));
 }
 
+static int g_install_gate = 0;
+static char g_installed_script[16384];
+
+static bool fake_install(const char *script, void *userdata) {
+    (void)userdata;
+    if (script == NULL || g_install_gate) return false;
+    g_install_gate = 1;
+    snprintf(g_installed_script, sizeof(g_installed_script), "%s", script);
+    return true;
+}
+
+static void test_bridge_inject(void) {
+    int before = ipc_bridge_registration_count();
+    const char *script;
+    ipc_set_bridge_installer(NULL, NULL);
+    ipc_reset_bridge();
+    ipc_inject_bridge();
+    CHECK(ipc_bridge_registration_count() == before);
+
+    g_install_gate = 0;
+    g_installed_script[0] = '\0';
+    ipc_set_bridge_installer(fake_install, NULL);
+    ipc_inject_bridge();
+    CHECK(ipc_bridge_registration_count() == before + 1);
+    script = ipc_bridge_script();
+    CHECK(script != NULL);
+    CHECK(strstr(script, "__bridgeInstalled") != NULL);
+    CHECK(strstr(g_installed_script, "__bridgeEpoch") != NULL);
+    CHECK(strstr(g_installed_script, "__crosswebPost") != NULL);
+    CHECK(strstr(g_installed_script, "NativeError") != NULL);
+    CHECK(strstr(g_installed_script, "ownScript") != NULL);
+    ipc_inject_bridge();
+    CHECK(ipc_bridge_registration_count() == before + 1);
+    CHECK(g_install_gate == 1);
+
+    ipc_reset_bridge();
+    g_install_gate = 0;
+    ipc_inject_bridge();
+    CHECK(ipc_bridge_registration_count() == before + 2);
+    ipc_set_bridge_installer(NULL, NULL);
+}
+
 int main(void) {
     test_registry();
     test_deny_by_default();
@@ -355,6 +397,7 @@ int main(void) {
     test_grant_file();
     test_identifiers();
     test_ipc_framing();
+    test_bridge_inject();
 
     if (failures != 0) {
         fprintf(stderr, "test_core: %d checks, %d failures\n", checks, failures);
