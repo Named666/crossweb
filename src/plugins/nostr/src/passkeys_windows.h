@@ -10,6 +10,103 @@
 
 static HWND parent;
 
+typedef struct {
+    HANDLE stop;
+    HANDLE thread;
+} HelloDialogForegrounder;
+
+// WebAuthn's modal UI is owned by the supplied HWND, but Windows Hello may
+// show its separate credential dialog behind the app. First use the normal
+// foreground API; if Windows rejects activation, temporarily share input
+// queues with the foreground and dialog threads before retrying.
+static void foreground_hello_dialog(HWND dialog) {
+    DWORD dialog_process = 0;
+    DWORD dialog_thread = GetWindowThreadProcessId(dialog, &dialog_process);
+    if (!dialog_thread) return;
+
+    // Respect the foreground lock: only activate the credential UI while the
+    // app (or that UI already) owns the foreground. This avoids stealing focus
+    // if the user switches to another application during a long ceremony.
+    HWND foreground = GetForegroundWindow();
+    HWND foreground_root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : NULL;
+    if (foreground == dialog || foreground_root == dialog) return;
+    if (!parent || foreground_root != parent) return;
+
+    // Let the Windows credential broker activate its own UI if it needs to.
+    if (dialog_process) (void)AllowSetForegroundWindow(dialog_process);
+    if (SetForegroundWindow(dialog)) return;
+
+    DWORD current_thread = GetCurrentThreadId();
+    DWORD foreground_thread = GetWindowThreadProcessId(foreground, NULL);
+    // AttachThreadInput requires both threads to have a USER message queue.
+    // This worker does not run a message loop, so create its queue explicitly.
+    MSG message;
+    (void)PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
+    BOOL attached_foreground = foreground_thread && foreground_thread != current_thread &&
+        AttachThreadInput(current_thread, foreground_thread, TRUE);
+    BOOL attached_dialog = dialog_thread != current_thread &&
+        dialog_thread != foreground_thread &&
+        AttachThreadInput(current_thread, dialog_thread, TRUE);
+
+    (void)BringWindowToTop(dialog);
+    (void)SetForegroundWindow(dialog);
+    if (attached_foreground || attached_dialog || dialog_thread == current_thread)
+        (void)SetFocus(dialog);
+
+    if (attached_dialog) AttachThreadInput(current_thread, dialog_thread, FALSE);
+    if (attached_foreground) AttachThreadInput(current_thread, foreground_thread, FALSE);
+}
+
+// The WebAuthn call can take several seconds to create its UI (especially on
+// first use), so keep polling until the operation completes rather than
+// giving up after a short startup window.
+static DWORD WINAPI foreground_hello_dialog_until_stopped(LPVOID context) {
+    HelloDialogForegrounder *foregrounder = (HelloDialogForegrounder *)context;
+    const WCHAR class_name[] = L"Credential Dialog Xaml Host";
+    DWORD attempt = 0;
+    BOOL found = FALSE;
+
+    for (;;) {
+        DWORD interval = found || attempt >= 40 ? 500 : attempt ? 100 : 0;
+        if (WaitForSingleObject(foregrounder->stop, interval) != WAIT_TIMEOUT) break;
+        HWND dialog = FindWindowW(class_name, NULL);
+        if (dialog) {
+            found = TRUE;
+            foreground_hello_dialog(dialog);
+        }
+        if (attempt < 40) attempt++;
+    }
+    return 0;
+}
+
+static void foregrounder_start(HelloDialogForegrounder *foregrounder) {
+    foregrounder->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    foregrounder->thread = NULL;
+    if (!foregrounder->stop) return;
+    foregrounder->thread = CreateThread(NULL, 0, foreground_hello_dialog_until_stopped,
+                                        foregrounder, 0, NULL);
+    if (!foregrounder->thread) {
+        CloseHandle(foregrounder->stop);
+        foregrounder->stop = NULL;
+    }
+}
+
+static void foregrounder_stop(HelloDialogForegrounder *foregrounder) {
+    if (!foregrounder->thread) return;
+    SetEvent(foregrounder->stop);
+    WaitForSingleObject(foregrounder->thread, INFINITE);
+    CloseHandle(foregrounder->thread);
+    CloseHandle(foregrounder->stop);
+    foregrounder->thread = NULL;
+    foregrounder->stop = NULL;
+}
+
+static void prepare_webauthn_owner(void) {
+    if (!parent || !IsWindow(parent)) return;
+    if (IsIconic(parent)) ShowWindow(parent, SW_RESTORE);
+    (void)SetForegroundWindow(parent);
+}
+
 static bool encode(const BYTE *data, DWORD size, char *text, DWORD capacity) {
     if (!data || !size || !CryptBinaryToStringA(data, size, B64_FLAGS, text, &capacity)) return false;
     for (char *c = text; *c; c++) {
@@ -83,8 +180,12 @@ static bool make_credential(WEBAUTHN_CLIENT_DATA *client, BYTE *handle, WEBAUTHN
     if (options.dwVersion >= 8) options.pPRFGlobalEval = salt;
 
     PWEBAUTHN_CREDENTIAL_ATTESTATION raw = NULL;
+    HelloDialogForegrounder foregrounder = {0};
+    prepare_webauthn_owner();
+    foregrounder_start(&foregrounder);
     HRESULT hr = WebAuthNAuthenticatorMakeCredential(parent, &rp, &user, &params, client,
         (PCWEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS)&options, &raw);
+    foregrounder_stop(&foregrounder);
     if (FAILED(hr) || !raw) return false;
     Attestation *result = (Attestation *)raw;
     WEBAUTHN_HMAC_SECRET_SALT *output = result->dwVersion >= 7 ? result->pHmacSecret : NULL;
@@ -109,8 +210,12 @@ static bool get_credential(WEBAUTHN_CLIENT_DATA *client, BYTE *id, DWORD length,
         options.pHmacSecretSaltValues = &values;
     }
     PWEBAUTHN_ASSERTION raw = NULL;
+    HelloDialogForegrounder foregrounder = {0};
+    prepare_webauthn_owner();
+    foregrounder_start(&foregrounder);
     HRESULT hr = WebAuthNAuthenticatorGetAssertion(parent, L"" SIGNER_RP_ID, client,
         (PCWEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS)&options, &raw);
+    foregrounder_stop(&foregrounder);
     if (FAILED(hr) || !raw) return false;
     Assertion *result = (Assertion *)raw;
     WEBAUTHN_HMAC_SECRET_SALT *output = result->dwVersion >= 3 ? result->pHmacSecret : NULL;
@@ -154,4 +259,96 @@ static bool ceremony(const char *cmd, const char *payload, RespondCallback respo
     WEBAUTHN_CLIENT_DATA client = {1, (DWORD)n, (PBYTE)json, WEBAUTHN_HASH_ALGORITHM_SHA_256};
     return create ? make_credential(&client, identifier, &salt, respond)
                   : get_credential(&client, identifier, length, &salt, respond);
+}
+
+static bool valid_public_key(const char *public_key) {
+    if (!public_key) return false;
+    for (size_t i = 0; i < 64; i++) {
+        if (!public_key[i] || !((public_key[i] >= '0' && public_key[i] <= '9') ||
+              (public_key[i] >= 'a' && public_key[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+static void session_entropy(const char *public_key, BYTE *bytes, DWORD *length) {
+    static const char prefix[] = "Crossweb Nostr trusted session v1:" SIGNER_RP_ID ":";
+    memcpy(bytes, prefix, sizeof(prefix) - 1);
+    memcpy(bytes + sizeof(prefix) - 1, public_key, 64);
+    *length = (DWORD)(sizeof(prefix) - 1 + 64);
+}
+
+// DPAPI protects trusted signing sessions for the current Windows user. The
+// encrypted blob may be stored in WebView storage; only this user can restore it.
+static bool protect_session(const char *payload, RespondCallback respond) {
+    BYTE secret[ID_MAX_BYTES], entropy_bytes[sizeof("Crossweb Nostr trusted session v1:" SIGNER_RP_ID ":") + 64];
+    DWORD secret_length = sizeof(secret), entropy_length = 0;
+    if (!payload || strlen(payload) < 64 + 1 + 43 || payload[64] != ':' || !valid_public_key(payload)) {
+        respond("{\"error\":\"Invalid trusted signing session data\"}");
+        return true;
+    }
+    if (!decode(payload + 65, secret, &secret_length) || secret_length != 32) {
+        SecureZeroMemory(secret, sizeof(secret));
+        respond("{\"error\":\"Invalid trusted signing session key\"}");
+        return true;
+    }
+
+    session_entropy(payload, entropy_bytes, &entropy_length);
+    DATA_BLOB input = {secret_length, secret};
+    DATA_BLOB entropy = {entropy_length, entropy_bytes};
+    DATA_BLOB protected = {0};
+    bool ok = CryptProtectData(&input, L"Crossweb Nostr trusted session", &entropy,
+                               NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &protected);
+    char encoded[ID_MAX_TEXT + 1], json[ID_MAX_TEXT + 80];
+    if (ok && encode(protected.pbData, protected.cbData, encoded, sizeof(encoded))) {
+        snprintf(json, sizeof(json), "{\"protectedSecret\":\"%s\"}", encoded);
+        respond(json);
+        SecureZeroMemory(encoded, sizeof(encoded));
+        SecureZeroMemory(json, sizeof(json));
+    } else {
+        respond("{\"error\":\"Unable to protect the trusted signing session\"}");
+    }
+    if (protected.pbData) {
+        SecureZeroMemory(protected.pbData, protected.cbData);
+        LocalFree(protected.pbData);
+    }
+    SecureZeroMemory(secret, sizeof(secret));
+    SecureZeroMemory(entropy_bytes, sizeof(entropy_bytes));
+    return true;
+}
+
+static bool unprotect_session(const char *payload, RespondCallback respond) {
+    BYTE ciphertext[ID_MAX_BYTES], entropy_bytes[sizeof("Crossweb Nostr trusted session v1:" SIGNER_RP_ID ":") + 64];
+    DWORD ciphertext_length = sizeof(ciphertext), entropy_length = 0;
+    if (!payload || strlen(payload) < 64 + 1 + 1 || payload[64] != ':' || !valid_public_key(payload)) {
+        respond("{\"error\":\"Invalid trusted signing session data\"}");
+        return true;
+    }
+    if (!decode(payload + 65, ciphertext, &ciphertext_length)) {
+        SecureZeroMemory(ciphertext, sizeof(ciphertext));
+        respond("{\"error\":\"Invalid protected signing session\"}");
+        return true;
+    }
+
+    session_entropy(payload, entropy_bytes, &entropy_length);
+    DATA_BLOB input = {ciphertext_length, ciphertext};
+    DATA_BLOB entropy = {entropy_length, entropy_bytes};
+    DATA_BLOB secret = {0};
+    bool ok = CryptUnprotectData(&input, NULL, &entropy, NULL, NULL,
+                                 CRYPTPROTECT_UI_FORBIDDEN, &secret) && secret.cbData == 32;
+    char encoded[45] = "", json[96];
+    if (ok && encode(secret.pbData, secret.cbData, encoded, sizeof(encoded))) {
+        snprintf(json, sizeof(json), "{\"secret\":\"%s\"}", encoded);
+        respond(json);
+        SecureZeroMemory(encoded, sizeof(encoded));
+        SecureZeroMemory(json, sizeof(json));
+    } else {
+        respond("{\"error\":\"Unable to restore the trusted signing session\"}");
+    }
+    if (secret.pbData) {
+        SecureZeroMemory(secret.pbData, secret.cbData);
+        LocalFree(secret.pbData);
+    }
+    SecureZeroMemory(ciphertext, sizeof(ciphertext));
+    SecureZeroMemory(entropy_bytes, sizeof(entropy_bytes));
+    return true;
 }

@@ -8,29 +8,16 @@
 
 int main(int argc, char **argv)
 {
-    NOB_GO_REBUILD_URSELF_PLUS(argc, argv, "./thirdparty/nob.h", "./src_build/configurer.c", "./src_build/nob_cli.c");
-    const char *target_string = NULL;
-
+    NOB_GO_REBUILD_URSELF_PLUS(argc, argv, "./thirdparty/nob.h", "./src_build/configurer.c", "./src_build/nob_cli.c",
+        "./src_build/common.h", "./src_build/common.c", "./src_build/templates.c", "./src_build/templates.h",
+        "./src_build/plugins.c", "./src_build/plugins.h");
     int cli_result = nob_cli_main(argc, argv);
-    if (cli_result == 1) return 1; // CLI signaled error
-    if (cli_result == 0) return 0; // CLI already handled a command
-
-    if (cli_result != 2) {
-        // cli_result returned a build target as a string (i.e. "CROSSWEB_TARGET_WIN64_GCC")
-        // Append "-D " to the beginning of the  cli_result string
-        target_string = nob_temp_sprintf("./src_build/nob_stage2.c -D %s%s", cli_result, cli_hotreload_enabled ? " -D CROSSWEB_HOTRELOAD=1" : "");
-    } else {
-        // The CLI owns the default target and feature definitions.
-        target_string = cli_hotreload_enabled
-            ? "./src_build/nob_stage2.c -D CROSSWEB_TARGET_WIN64_GCC -D CROSSWEB_HOTRELOAD=1"
-            : "./src_build/nob_stage2.c -D CROSSWEB_TARGET_WIN64_GCC";
-    }
-
+    if (cli_result != 2) return cli_result;
 
     Cmd cmd = {0};
     const char *stage2_binary = "build/nob_stage2";
     // First rebuild the stage2 binary
-    cmd_append(&cmd, NOB_REBUILD_URSELF(stage2_binary, target_string));
+    append_stage2_build(&cmd, stage2_binary, "CROSSWEB_TARGET_WIN64_GCC");
     if (!cmd_run(&cmd)) return 1;
 
     // Then invoke the freshly built stage2 binary with the original argv

@@ -105,6 +105,7 @@ export function parseNip55Request(input) {
     for (const field of ['requestId', 'appName']) {
       if (Object.hasOwn(input, field)) request[field] = input[field];
     }
+    if (typeof input.clientPackage === 'string') request.clientPackage = input.clientPackage;
     return request;
   }
 
@@ -123,7 +124,9 @@ export function parseNip55Request(input) {
     return normalizeFields(fields, 'intent', parseIntentUri(data));
   }
   const transport = extras === input && input.transport === 'web' ? 'web' : 'intent';
-  return normalizeFields(fields, transport);
+  const request = normalizeFields(fields, transport);
+  if (typeof input.clientPackage === 'string') request.clientPackage = input.clientPackage;
+  return request;
 }
 
 function requestContent(request, method) {

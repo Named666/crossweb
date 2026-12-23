@@ -1,1 +1,19 @@
-templates/
+
+# Nob artifacts
+web/
+build/
+nob
+nob.old
+nob.exe
+nob.exe.old
+nob.obj
+
+# Android artifacts
+android/app/build/
+**/.gradle/
+**/.cxx/
+android/app/src/main/assets/
+android/app/src/main/c/
+.gradle/
+*.lock
+/android/

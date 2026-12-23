@@ -5,7 +5,7 @@
 
 **CrossWeb** is a lightweight, C-based framework for creating cross-platform desktop and mobile applications using modern web technologies for the user interface. It combines a native C backend with a webview container, offering direct access to native capabilities through a flexible plugin system.
 
-The entire build process is managed by a custom, dependency-free build system written in C using `nob.h`.
+The C driver uses `nob.h` to compile native targets. Project commands use Node.js for scaffolding, configuration, npm packages, and frontend builds.
 
 ---
 
@@ -21,8 +21,8 @@ The entire build process is managed by a custom, dependency-free build system wr
 
 ## Prerequisites
 
--   **C Compiler:** A C compiler like GCC, Clang, or MSVC.
--   **Node.js, npm & Vite:** Required for managing the web frontend.
+-   **C Compiler:** GCC on Windows for the CLI workflows below.
+-   **Node.js, npm & Vite:** Required for project commands and the web frontend.
 -   **Android SDK & NDK:** Required only for building and running the Android version. Ensure your `ANDROID_HOME` environment variable is set.
 -   **Gradle:** For building the Android project.
 
@@ -33,16 +33,15 @@ The project is built using `nob`, a custom tool. To get started, bootstrap it by
 ```sh
 # On Windows (using GCC)
 gcc nob.c -o nob.exe
-
-# On Linux/macOS
-cc -o nob nob.c
 ```
 
-Once bootstrapped, you can use `nob.exe` (or `./nob`) for all project tasks. It will automatically re-build itself if `nob.c` changes.
+Once bootstrapped, you can use `nob.exe` for all project tasks. It will automatically re-build itself if `nob.c` changes.
 
 ## Commands
 
 The `nob` command-line interface provides a complete workflow for development and building.
+
+See the [CLI reference](docs/CLI.md) for options, plugins, and examples.
 
 ### General Project Commands
 
@@ -50,19 +49,19 @@ The `nob` command-line interface provides a complete workflow for development an
 | ----------------- | ------------------------------------------------------------------------------- |
 | **`nob init`**    | Initializes a new Vite-based web project in the `web/` directory. Run this first. |
 | **`nob win dev`** | Starts the Vite development server and launches the Windows desktop app.        |
-| **`nob build`**   | Builds the production-ready web assets in `web/dist/`.                          |
-| **`nob config`**  | Modifies the build configuration (`build/config.h`).                            |
-| **`./nob`**       | Compiles the native desktop application for the host OS.                        |
+| **`nob build`**   | Bundles the Windows executable, loader and frontend in `build/bundle/`.                          |
+| **`nob config`**  | Edits project settings in `crossweb.json`.                            |
+| **`./nob`**       | Runs the legacy Windows desktop build.                        |
 
 ### Android Commands
 
 | Command                      | Description                                                                                          |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
 | **`nob android init`**       | Generates an Android project in the `android/` directory from a template.                            |
-| **`nob android dev`**        | Starts Vite, builds a debug APK pointed at the dev server, then installs and launches it on the emulator. |
+| **`nob android dev`**        | Starts Vite, builds a debug APK pointed at the dev server, then installs and launches it on the emulator. Streams app-specific IPC logs until Ctrl+C. |
 | **`nob android build`**      | Compiles and bundles the web assets, C plugins, and Kotlin code into a release-signed APK.             |
 | **`nob android build dev`**  | Builds a debug APK that loads the web UI from the local Vite server for fast iteration.                |
-| **`nob android run`**        | Installs and launches the release APK on a connected device/emulator.                                  |
+| **`nob android run`**        | Installs and launches the release APK. Use `nob android run dev` for a debug launch with live IPC logs.                                  |
 | **`nob android install`**    | Installs the release APK without launching it.                                                       |
 
 ## Getting Started

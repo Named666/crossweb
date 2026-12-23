@@ -18,14 +18,21 @@ function parsePermissions(value) {
   return grants;
 }
 
-export function startRemoteSigner({ pool, signer, relays, invitation, permissions, onauth, approve, onError, onStop }) {
+export function startRemoteSigner({ pool, signer, relays, invitation, permissions, onauth, approve, onrequest, onconnect, onsigned, onError, onStop }) {
   const grants = parsePermissions(permissions);
   let peer;
+  let clientMetadata = {};
+  let requestedPermissions = '';
   let secret = crypto.randomUUID();
   if (invitation) {
     const uri = new URL(invitation);
     peer = uri.hostname;
     secret = uri.searchParams.get('secret');
+    clientMetadata = Object.fromEntries(['name', 'url', 'image'].flatMap(field => {
+      const value = uri.searchParams.get(field);
+      return value ? [[field, value]] : [];
+    }));
+    requestedPermissions = uri.searchParams.get('perms') || '';
     if (uri.protocol !== 'nostrconnect:' || !pubkeyPattern.test(peer) || !secret) {
       throw new Error('Enter a nostrconnect invitation with a client key and secret.');
     }
@@ -65,9 +72,11 @@ export function startRemoteSigner({ pool, signer, relays, invitation, permission
     if (!operation && method !== 'sign_event') throw new Error('Unsupported method');
     if (operation && (params.length !== 2 || !pubkeyPattern.test(params[0]))) throw new Error('Invalid encryption parameters');
     if (method === 'sign_event' && params.length !== 1) throw new Error('Expected an event');
-    if (!await approve(peer, method, params) || closed) throw new Error('Request declined');
+    if (!await approve(peer, method, params, clientMetadata) || closed) throw new Error('Request declined');
     if (operation) return signer[operation[1]][operation[2]](...params);
-    return JSON.stringify(await signer.signEvent(event));
+    const signed = await signer.signEvent(event);
+    onsigned?.(peer, event, signed, clientMetadata);
+    return JSON.stringify(signed);
   }
 
   async function receive(event) {
@@ -90,24 +99,47 @@ export function startRemoteSigner({ pool, signer, relays, invitation, permission
     seen.add(id);
     if (busy) return reply(event.pubkey, { id, error: 'Signer busy' });
     busy = true;
+    if (method === 'connect' || method === 'get_public_key' || method === 'sign_event' ||
+        /^nip(04|44)_(encrypt|decrypt)$/.test(method)) {
+      try { onrequest?.(event.pubkey, method, params, clientMetadata); } catch (error) { onError?.(error); }
+    }
+    let response;
+    let stopAfterReply = false;
     try {
-      let result;
       try {
+        let result;
         if (method === 'connect') {
-          if (peer || !await approve(event.pubkey, method, []) || closed) throw new Error('Connection declined');
+          if (peer || params[0] !== pubkey || params[1] !== secret) throw new Error('Invalid connection handshake');
+          requestedPermissions = typeof params[2] === 'string' ? params[2] : '';
+          if (typeof params[3] === 'string' && params[3]) {
+            try { clientMetadata = JSON.parse(params[3]); } catch { throw new Error('Invalid client metadata'); }
+            if (!clientMetadata || typeof clientMetadata !== 'object' || Array.isArray(clientMetadata)) {
+              throw new Error('Invalid client metadata');
+            }
+          }
+          if (!await approve(event.pubkey, method, params, clientMetadata) || closed) throw new Error('Connection declined');
           peer = event.pubkey;
           secret = null;
+          onconnect?.(peer, clientMetadata, requestedPermissions);
           result = 'ack';
         } else {
           result = await execute(method, params);
         }
+        response = { id, result };
+        stopAfterReply = method === 'logout';
       } catch (error) {
-        await reply(event.pubkey, { id, error: error.message });
-        return;
+        response = { id, error: error.message };
       }
-      try { await reply(event.pubkey, { id, result }); }
-      finally { if (method === 'logout') stop(); }
-    } finally { busy = false; }
+    } finally {
+      // Relay delivery can reach the client before publish() receives its OK.
+      // Let it send the next request as soon as this request has been handled.
+      if (!stopAfterReply) busy = false;
+    }
+    try { await reply(event.pubkey, response); }
+    finally {
+      if (stopAfterReply) stop();
+      busy = false;
+    }
   }
 
   const subscription = pool.subscribe(relays, { kinds: [24133], '#p': [pubkey], since: now() - 60 }, {
@@ -122,5 +154,13 @@ export function startRemoteSigner({ pool, signer, relays, invitation, permission
     onStop?.();
   }
   const ready = invitation ? reply(peer, { id: crypto.randomUUID(), result: secret }) : Promise.resolve();
-  return { bunker: bunker.href, stop, ready, get closed() { return closed; } };
+  return {
+    bunker: bunker.href,
+    stop,
+    ready,
+    get closed() { return closed; },
+    get clientKey() { return peer; },
+    get clientMetadata() { return clientMetadata; },
+    get requestedPermissions() { return requestedPermissions; },
+  };
 }

@@ -58,23 +58,17 @@ class Nip55SignerActivity : MainActivity() {
                 }
             }?.toMap().orEmpty()
             val parsed = Nip55IntentParser.parseIntent(source.action, source.data?.toString(), extras)
+            val caller = callingPackage ?: "Unidentified caller"
             val request = JSONObject()
                 .put("requestId", parsed.requestId)
                 .put("type", parsed.type)
                 .put("payload", parsed.payload)
                 .put("isWebRequest", parsed.isWebRequest)
             parsed.fields.forEach { (name, value) -> request.put(name, value) }
-            val caller = callingPackage ?: "Unidentified caller"
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Allow signer request?")
-                .setMessage("$caller is requesting ${parsed.type}.")
-                .setPositiveButton("Continue") { _, _ ->
-                    nostrSignerRequests.enqueue(parsed, request.toString())
-                    dispatchPendingNostrSignerRequest()
-                }
-                .setNegativeButton("Deny") { _, _ -> finish() }
-                .setOnCancelListener { finish() }
-                .show()
+            request.put("clientPackage", caller)
+            request.put("appName", caller)
+            nostrSignerRequests.enqueue(parsed, request.toString())
+            dispatchPendingNostrSignerRequest()
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: "Invalid NIP-55 request", Toast.LENGTH_LONG).show()
             if (nostrSignerRequests.active() == null) {

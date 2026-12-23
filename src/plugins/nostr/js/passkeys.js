@@ -28,28 +28,11 @@ export function credentialOptions({ rpId, challenge, userHandle, id, mode }) {
 }
 
 async function android(request) {
-  const bridge = window.signerPasskeys;
   const operation = request.userHandle ? 'create' : 'get';
   const publicKey = credentialOptions(request);
-  let timer;
-  const credential = await new Promise((resolve, reject) => {
-    const id = request.challenge;
-    timer = setTimeout(() => reject(new Error('Passkey request timed out')), timeout + 5000);
-    bridge.onmessage = event => {
-      try {
-        const result = JSON.parse(event.data);
-        if (result.id !== id) return;
-        if (result.error) throw new Error(result.error);
-        resolve(result.credential);
-      } catch (error) {
-        reject(error);
-      }
-    };
-    bridge.postMessage(JSON.stringify({ operation, publicKey, id }));
-  }).finally(() => {
-    clearTimeout(timer);
-    bridge.onmessage = null;
-  });
+  const result = await androidMessage({ operation, publicKey, id: request.challenge });
+  if (result.error) throw new Error(result.error);
+  const credential = result.credential;
   const { response, clientExtensionResults } = credential;
   const client = JSON.parse(new TextDecoder().decode(decodeId(response.clientDataJSON)));
   if (credential.type !== 'public-key' || client.challenge !== request.challenge ||
@@ -65,6 +48,30 @@ async function android(request) {
     id: credential.rawId, userHandle: response.userHandle,
     prf: clientExtensionResults?.prf?.results?.first,
   };
+}
+
+async function androidMessage(message) {
+  const bridge = window.signerPasskeys;
+  const id = message.id || crypto.randomUUID();
+  let timer;
+  const credential = await new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Passkey request timed out')), timeout + 5000);
+    bridge.onmessage = event => {
+      try {
+        const result = JSON.parse(event.data);
+        if (result.id !== id) return;
+        if (result.error) throw new Error(result.error);
+        resolve(result);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    bridge.postMessage(JSON.stringify({ ...message, id }));
+  }).finally(() => {
+    clearTimeout(timer);
+    bridge.onmessage = null;
+  });
+  return credential;
 }
 
 async function windows({ challenge, userHandle, id, mode }) {
@@ -97,6 +104,44 @@ export async function nativePasskeys() {
   const invoke = platform === 'android' ? android : windows;
   return {
     rpId,
+    async storeSessionSecret(publicKeyHex, secret) {
+      if (platform !== 'android') return;
+      const result = await androidMessage({
+        operation: 'cache-session',
+        publicKeyHex,
+        secret: base64url(secret),
+      });
+      if (result.error) throw new Error(result.error);
+    },
+    async loadSessionSecret(publicKeyHex) {
+      if (platform !== 'android') return null;
+      const result = await androidMessage({ operation: 'load-session', publicKeyHex });
+      if (result.error) throw new Error(result.error);
+      return result.secret ? decodeId(result.secret) : null;
+    },
+    async clearSessionSecret() {
+      if (platform !== 'android') return;
+      const result = await androidMessage({ operation: 'clear-session' });
+      if (result.error) throw new Error(result.error);
+    },
+    async protectSessionSecret(publicKeyHex, secret) {
+      const result = platform === 'android'
+        ? await androidMessage({
+          operation: 'protect-session',
+          publicKeyHex,
+          secret: base64url(secret),
+        })
+        : await invokeNative('nostr.protect', `${publicKeyHex}:${base64url(secret)}`);
+      if (result.error) throw new Error(result.error);
+      return result.protectedSecret;
+    },
+    async unprotectSessionSecret(publicKeyHex, protectedSecret) {
+      const result = platform === 'android'
+        ? await androidMessage({ operation: 'unprotect-session', publicKeyHex, protectedSecret })
+        : await invokeNative('nostr.unprotect', `${publicKeyHex}:${protectedSecret}`);
+      if (result.error) throw new Error(result.error);
+      return result.secret ? decodeId(result.secret) : null;
+    },
     async request(options) {
       const challenge = base64url(crypto.getRandomValues(new Uint8Array(32)));
       const result = await invoke({ ...options, rpId, challenge });

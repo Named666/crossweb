@@ -75,6 +75,12 @@ export function createNostrSigner(store = identities) {
       return pubkey;
     },
 
+    unlockSession: store.unlockSession,
+    persistTrustedSession: store.persistTrustedSession,
+    restoreSession: store.restoreSession,
+    lockSession: store.lockSession,
+    sessionStatus: store.sessionStatus,
+
     async signEvent(event) {
       const template = normalizeUnsignedEvent(event);
       return store.withSecret(key => finalizeEvent(template, key));

@@ -2,7 +2,7 @@ import { utils } from 'nostr-tools';
 import { normalizeRelayUrl } from './profile.js';
 
 // nostr-tools constructs this template from the connected socket and its latest challenge.
-export function createRelayAuthSigner(signer, readRelays) {
+export function createRelayAuthSigner(signer, readRelays, onrequest) {
   function allowed(url) {
     return readRelays().some(relay => relay.auth === true &&
       utils.normalizeURL(normalizeRelayUrl(relay.url)) === url);
@@ -17,6 +17,7 @@ export function createRelayAuthSigner(signer, readRelays) {
     }
     const url = normalizeRelayUrl(relay[1]);
     if (!allowed(url)) throw new Error('Relay authentication is disabled for ' + url);
+    onrequest?.(url, 'nip42_auth');
     const signed = await signer.signEvent({
       kind: 22242, created_at: Math.floor(Date.now() / 1000), content: '',
       tags: [['relay', url], ['challenge', challenge[1]]],
